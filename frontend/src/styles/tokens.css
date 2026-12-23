@@ -1,0 +1,67 @@
+:root {
+  --paper: #e7ede8;
+  --paper-deep: #d9e3dd;
+  --paper-soft: #f1f5f1;
+  --surface: #f9fbf8;
+  --surface-2: #f0f4ef;
+
+  --ink: #15201c;
+  --ink-soft: #2b3934;
+  --muted: #61706a;
+  --faint: #8b9993;
+
+  --line: #ced9d3;
+  --line-strong: #afbeb7;
+  --line-soft: rgba(73, 96, 87, 0.11);
+
+  --signal: #ff5a36;
+  --signal-deep: #cf4020;
+  --signal-soft: #ffe3d9;
+  --signal-glow: rgba(255, 90, 54, 0.16);
+
+  /* 保留旧变量名，让历史、设置和弹窗沿用同一套新色板 */
+  --seal: var(--signal);
+  --seal-deep: var(--signal-deep);
+  --seal-soft: var(--signal-soft);
+  --seal-glow: var(--signal-glow);
+
+  --jade: #178d78;
+  --jade-soft: #d9f0e9;
+
+  --amber: #aa7618;
+  --amber-soft: #f7ebcc;
+
+  --ash: #74827c;
+  --ash-soft: #e3eae6;
+
+  --nav-bg: #15201c;
+  --nav-surface: #1d2b26;
+  --nav-ink: #f2f7f3;
+  --nav-muted: #a6b4ae;
+
+  --radius-s: 4px;
+  --radius-m: 6px;
+  --radius-l: 8px;
+  --radius-xl: 12px;
+
+  --shadow-card: 0 1px 0 rgba(21, 32, 28, 0.04), 0 16px 34px -28px rgba(21, 32, 28, 0.42);
+  --shadow-float: 0 28px 70px -32px rgba(21, 32, 28, 0.48);
+
+  --glass-bg: rgba(249, 251, 248, 0.9);
+  --glass-bg-strong: rgba(249, 251, 248, 0.96);
+  --glass-edge: rgba(73, 96, 87, 0.18);
+  --glass-glint: rgba(255, 255, 255, 0.78);
+  --glass-blur: 16px;
+  --glass-saturate: 1.15;
+  --shadow-glass: inset 0 1px 0 var(--glass-glint), 0 18px 40px -30px rgba(21, 32, 28, 0.46);
+
+  --tabbar-h: 62px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  --font-display: "DIN Alternate", "Avenir Next Condensed", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-body: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.3, 0.5, 1);
+}

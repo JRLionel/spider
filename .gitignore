@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+.venv/
+venv/
+
+# 本地产物
+out/
+media/
+downloads/
+扒稿/
+
+# Node / 前端构建产物
+node_modules/
+dist/
+.pnpm-store/
+*.log
+npm-debug.log*
+yarn-error.log*
+
+# 测试 / 缓存
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 登录态凭据 —— 绝对不要提交
+cookies.json
+cookies.txt
+sessions.json
+my_cookie.txt
+*.cookie
+.bagaoji/
+
+# 本地环境变量（含 API Key）
+.env
+
+# 编辑器 / 系统
+.DS_Store
+.idea/
+.vscode/
+*.swp
