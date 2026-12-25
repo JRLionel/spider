@@ -53,6 +53,8 @@ import urllib.request
 
 from ..access import set_access
 from ..models import ImageItem, MediaResult, VideoStream
+from ..textsource import mark_asr_required, set_transcript
+from . import _common
 from .base import Adapter
 
 __all__ = ["XhsAdapter"]
@@ -79,21 +81,17 @@ _CODEC_ORDER = ("h264", "h265", "h266", "av1")
 # ---------------------------------------------------------------- 基础
 
 def host_of(url):
-    return (urllib.parse.urlparse(url or "").hostname or "").lower()
-
-
-def _match_host(host, domains):
-    return any(host == d or host.endswith("." + d) for d in domains)
+    return _common.host_of(url)
 
 
 def is_xhs_url(url):
     """是否小红书链接（短链或笔记页）。"""
-    h = host_of(url)
-    return bool(h) and (_match_host(h, SHORT_HOSTS) or _match_host(h, NOTE_HOSTS))
+    return (_common.is_host(url, SHORT_HOSTS)
+            or _common.is_host(url, NOTE_HOSTS))
 
 
 def is_short_url(url):
-    return _match_host(host_of(url), SHORT_HOSTS)
+    return _common.is_host(url, SHORT_HOSTS)
 
 
 def note_id_of(url):
@@ -159,28 +157,7 @@ def expand_short(url, timeout=25, cookie=None):
 # ---------------------------------------------------------------- 内嵌 JSON
 
 def _slice_json(s, start):
-    """从 `s[start]`（应为 `{`）起按大括号平衡截出 JSON 文本，跳过字符串内部。"""
-    depth, in_str, quote, esc = 0, False, "", False
-    for i in range(start, len(s)):
-        c = s[i]
-        if in_str:
-            if esc:
-                esc = False
-            elif c == "\\":
-                esc = True
-            elif c == quote:
-                in_str = False
-            continue
-        if c in ('"', "'"):
-            in_str, quote = True, c
-            continue
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return s[start:i + 1]
-    return None
+    return _common.slice_json(s, start)
 
 
 def parse_state(html):
@@ -414,9 +391,9 @@ class XhsAdapter(Adapter):
 
         # 图文笔记的「文案」就是正文本身，直取、无需 ASR
         if res.kind == "note" and desc:
-            res.transcript = desc
+            set_transcript(res, desc, "desc")
         elif res.kind == "video":
-            res.extra["asr_required"] = True
+            mark_asr_required(res)
         set_access(
             res, "full",
             message="公开笔记，免登录即可读取正文、原图或视频。",

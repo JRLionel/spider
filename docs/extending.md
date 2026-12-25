@@ -114,7 +114,7 @@ auth_hint = "登录后额度更高，且解锁 1080P"  # 登录态的收益；�
 | 2 | `--cookie-file PATH` | Cookie 较长；支持 JSON 与纯文本两种格式 |
 | 3 | `BAGAOJI_COOKIE_<适配器名大写>` | 多来源并存时按名区分 |
 | 4 | `BAGAOJI_COOKIE` | 通用兜底 |
-| 5 | `~/.bagaoji/sessions.json` | 设置页按平台保存的登录会话 |
+| 5 | 浏览器 IndexedDB（库名 `bagaoji`） | 设置页按平台保存的登录会话（请求时由前端传入后端） |
 | 6 | `~/.bagaoji/cookies.json` | 长期配置，支持 `_default` + 按名覆盖 |
 | 7 | `~/.bagaoji/cookies.txt` | 同上，纯文本形式 |
 

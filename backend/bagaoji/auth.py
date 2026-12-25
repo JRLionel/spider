@@ -18,7 +18,7 @@
 2. `--cookie-file <路径>`        从文件读（支持 JSON 与纯文本两种格式）
 3. 环境变量 `BAGAOJI_COOKIE_<适配器名大写>`  如 `BAGAOJI_COOKIE_MYSOURCE`
 4. 环境变量 `BAGAOJI_COOKIE`      通用兜底，所有来源共享
-5. `~/.bagaoji/sessions.json`     设置页按平台保存的登录态
+5. `~/.bagaoji/sessions.json`     命令行兼容读取的旧版本地登录态
 6. `~/.bagaoji/cookies.json`      `{"_default": "...", "mysource": "..."}`
 7. `~/.bagaoji/cookies.txt`       纯文本，每行一个 `name<TAB>cookie` 或单行裸 Cookie
 
@@ -222,7 +222,8 @@ GUIDE = """\
     保存会话；
   · B站另支持应用内扫码登录；网易云与 B站会进一步验证账号状态；
   · 所有可用平台仍保留手动导入 Cookie；汽水音乐的客户端专用登录暂未接入；
-  · 会话默认写入 ~/.bagaoji/sessions.json（权限 600），界面只显示脱敏摘要。
+  · 会话保存在当前浏览器本地（IndexedDB），清空站点数据或更换浏览器后会丢失；
+    界面列表只显示脱敏摘要。
 
   · 登录后**才可用**      —— 例如核心接口强制鉴权的解析站
   · 登录后**更好用**      —— 额度更高、画质更高、覆盖平台更多

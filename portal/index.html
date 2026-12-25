@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>服务导航</title>
+<style>
+  :root {
+    --bg: #f5f4f0;
+    --card: #ffffff;
+    --ink: #1f2328;
+    --muted: #6b7280;
+    --line: #e5e3dc;
+    --accent: #2f6f5e;
+    --accent-soft: #e8f2ef;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 56px 20px;
+  }
+  .wrap { width: 100%; max-width: 900px; }
+  header { margin-bottom: 32px; }
+  header h1 {
+    margin: 0 0 8px;
+    font-size: 28px;
+    letter-spacing: 0.5px;
+  }
+  header p { margin: 0; color: var(--muted); font-size: 14px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 18px;
+  }
+  a.card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 22px 20px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    color: inherit;
+    text-decoration: none;
+    transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+  }
+  a.card:hover, a.card:focus-visible {
+    transform: translateY(-2px);
+    border-color: var(--accent);
+    box-shadow: 0 10px 24px rgba(31, 35, 40, 0.08);
+    outline: none;
+  }
+  .tag {
+    align-self: flex-start;
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .name { font-size: 18px; font-weight: 600; }
+  .desc { font-size: 13px; line-height: 1.6; color: var(--muted); flex: 1; }
+  .path { font-size: 12px; color: var(--muted); font-family: ui-monospace, Menlo, Consolas, monospace; }
+  footer {
+    margin-top: 32px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <h1>服务导航</h1>
+      <p>点击卡片即可进入对应页面</p>
+    </header>
+    <section class="grid">
+      <a class="card" href="https://8-146-233-243.sslip.io/thunder/">
+        <span class="tag">内容工具</span>
+        <span class="name">Thunder</span>
+        <span class="desc">视频与音乐链接解析，提取原文案与原片，支持小红书、B站、抖音等平台。</span>
+        <span class="path">/thunder/ · HTTPS</span>
+      </a>
+      <a class="card" href="/mard/">
+        <span class="tag">图片工具</span>
+        <span class="name">拼豆图纸转换器</span>
+        <span class="desc">上传图片生成 MARD 221 拼豆图纸，支持抠图精修与风格化。</span>
+        <span class="path">/mard/</span>
+      </a>
+      <a class="card" href="/mdview/">
+        <span class="tag">文档查看</span>
+        <span class="name">Markdown 浏览器</span>
+        <span class="desc">在线浏览与搜索本机 Markdown 文档，支持目录树与本地文件夹。</span>
+        <span class="path">/mdview/</span>
+      </a>
+      <a class="card" href="/trip/">
+        <span class="tag">旅行攻略</span>
+        <span class="name">阿尔山·呼伦贝尔 7 日自驾攻略</span>
+        <span class="desc">总览与按天查看的行程攻略页面。</span>
+        <span class="path">/trip/</span>
+      </a>
+    </section>
+    <footer>Nginx · 端口 80 / 443（Thunder 使用 HTTPS 以支持选择本机下载文件夹）</footer>
+  </main>
+</body>
+</html>

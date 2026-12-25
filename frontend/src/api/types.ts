@@ -262,10 +262,24 @@ export interface PlatformAuthInfo {
 export interface PlatformAuthResponse {
   platforms: PlatformAuthInfo[]
   storage_path: string
+  native_browser_login?: boolean
+  embedded_browser_login?: boolean
   summary: {
     saved: number
     logged_in: number
   }
+}
+
+export interface PlatformSessionRecord {
+  platform?: string
+  cookie: string
+  remember: boolean
+  status: string
+  account?: PlatformAccount | null
+  updated_at?: number | null
+  verified_at?: number | null
+  message?: string | null
+  source?: string | null
 }
 
 export interface QrLoginStart {
@@ -281,6 +295,7 @@ export interface QrLoginPoll {
   status: 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'error'
   message: string
   platform?: PlatformAuthInfo | null
+  record?: PlatformSessionRecord | null
 }
 
 export interface BrowserLoginStart {
@@ -295,4 +310,36 @@ export interface BrowserLoginPoll {
   status: 'opening' | 'waiting' | 'confirmed' | 'error' | 'cancelled'
   message: string
   platform?: PlatformAuthInfo | null
+  record?: PlatformSessionRecord | null
+}
+
+export interface NeteaseLikedSong {
+  id: string
+  name: string
+  artists: string[]
+  album: string
+  cover: string
+  duration?: number | null
+  fee?: number | null
+  url: string
+}
+
+export interface NeteaseLikedResponse {
+  ok: boolean
+  account: {
+    id: string
+    name: string
+  }
+  playlist: {
+    id: string
+    name: string
+    track_count: number
+    url: string
+  }
+  total: number
+  liked_total: number
+  offset: number
+  limit: number
+  items: NeteaseLikedSong[]
+  fetched_at: number
 }

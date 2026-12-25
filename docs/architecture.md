@@ -110,15 +110,16 @@ Web 端的服务入口是 `bagaoji/server.py`，业务逻辑并不在 HTTP 层�
   `backupUrls`；下载时主地址失败会自动切备用地址。
 - **互动数据为 0 的项不写入**，避免结果里出现一排「点赞 0」。
 
-### 第 6 步：落库并返回前端
+### 第 6 步：返回前端并由浏览器存档
 
-`POST /api/parse` 做的是薄封装：
+`POST /api/parse` 做的是无状态薄封装：
 
-1. 接收 `urls`、`engine`、`img_mode`、可选 `cookie`，一次最多 20 条；
+1. 接收 `urls`、`engine`、`img_mode`、可选 `cookie` 与 `cookies` 映射，一次最多 20 条；
 2. 逐条调用 `engine.parse()`，单条异常只影响自己，不中断整批；
-3. 调用 `history_db.save_results()` 写入 `~/.bagaoji/history.db`，按
-   `platform:item_id` 去重，重复解析只刷新内容（已生成的转写稿 / 总结不会被覆盖）；
-4. 返回 `{"results": [...], "summary": {...}}`，前端 `WorkspaceView` 拿到后渲染结果卡。
+3. 后端不落盘任何数据，直接返回 `{"results": [...], "summary": {...}}`；
+4. 前端 `WorkspaceView` 渲染结果卡，并把成功结果写入浏览器 IndexedDB（库名
+   `bagaoji`），按 `platform:item_id` 去重，重复解析只刷新内容（已生成的转写稿 /
+   总结不会被覆盖）。清空站点数据或更换浏览器后记录会丢失。
 
 ### 第 7 步：产出文案
 
@@ -135,7 +136,8 @@ CLI 默认模式也会把文案打印出来。
    自动回退成「先下载到临时文件再转码」，并先探测是否真的含音轨；
 5. `transcribe_audio()` 把 MP3 以 Base64 Data URI 提交百炼非实时 ASR，依次读取
    `output.text` / `output.sentence.text` / `output.choices[].message.content[].text`；
-6. 转写结果写回历史 payload，同时通过 SSE 推送 `preparing → transcribing → done` 阶段。
+6. 转写结果返回前端（由前端写回浏览器本地历史），同时通过 SSE 推送
+   `preparing → transcribing → done` 阶段。
 
 > 转写**不会自动触发**，必须用户点按，避免无意消耗额度。单次上限 5 分钟，
 > `ASR_MODEL` 必须是**非流式**模型（以 `-streaming` 结尾的实时模型会被提前拦截）。
@@ -164,7 +166,8 @@ CLI 默认模式也会把文案打印出来。
 
 下载过程中通过 `GET /api/tasks/{id}/events`（SSE）推送 `file_start` /
 `file_progress` / `file_done` / `task_done`；SSE 断开时前端自动降级为 900ms 轮询。
-任务结束后，落盘文件清单写入 `downloads` 表，并给对应历史累加下载次数。
+任务结束后，前端根据任务快照把落盘文件清单写入浏览器 IndexedDB 的下载记录，
+并给对应历史累加下载次数。
 
 CLI 同步骤用 `--download --out DIR` 完成，并可额外生成一份 Markdown（`to_markdown()`）。
 
@@ -175,18 +178,18 @@ CLI 同步骤用 `--download --out DIR` 完成，并可额外生成一份 Markdo
 1. 取 `transcript`，没有则退回 `desc`；视频还没有转写稿时提示先提取文案；
 2. 截断到 6 万字以内，调用百炼 OpenAI 兼容接口（默认 `deepseek-v4.1-flash-1017`）；
 3. 默认关闭思考（`enable_thinking=False`），输出 400 字以内的中文要点；
-4. 总结写回历史 payload，重新解析时不会被覆盖。
+4. 总结返回前端并写回浏览器本地历史 payload，重新解析时不会被覆盖。
 
 ### 最终产出对照
 
 | 想要什么 | 触发方式 | 实际产出 |
 |---|---|---|
-| **文案** | 解析图文笔记 / 视频点「提取视频文案」 | `MediaResult.transcript`；可复制、导出 Markdown、写入历史 |
+| **文案** | 解析图文笔记 / 视频点「提取视频文案」 | `MediaResult.transcript`；可复制、导出 Markdown、写入浏览器本地历史 |
 | **图片** | 下载，`only=image` 或默认全部 | `标题_图01.jpg` 等原图，顺序与笔记一致 |
 | **视频** | 下载，`only=video` 或默认全部 | `标题.mp4` 等原片；主域名失败自动切备用 |
 | **音频** | 下载，`only=audio` 或默认全部 | 完整音频命名 `_音频`；公开试听片段命名 `_试听片段` |
 | **归档** | CLI `--out DIR` / Web 下载 | Markdown 文案 + 同目录媒体文件 |
-| **AI 总结** | 点「总结」 | 写回历史的 `summary`，不自动调用 |
+| **AI 总结** | 点「总结」 | 写回浏览器本地历史的 `summary`，不自动调用 |
 
 ---
 

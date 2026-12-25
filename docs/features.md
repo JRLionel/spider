@@ -107,6 +107,7 @@
 | 视频串行 | 视频体积大，串行下载避免抢带宽 | `bagaoji/downloader.py` 的 `download_media()` |
 | 编码变体控制 | 默认只下第一路，`--all-videos` 才下全部（上限 4 路） | `bagaoji/downloader.py` 的 `download_media()` |
 | 媒体类型筛选 | `--only video\|audio\|image` | `bagaoji/cli.py` 的 `build_parser()` |
+| 视频提取音频 | 视频结果（B站 / 抖音 / 小红书）点「提取音频」后预设仅音频下载，复用 `only="audio"` 下载任务与 ffmpeg 原始音轨流复制逻辑，不转码 | `bagaoji/downloader.py` 的 `download_media()`、`frontend/src/stores/downloadDialog.ts` 的 `openDownload()` |
 | 重名避让 | 目标已存在则追加 `(2)`、`(3)`… | `bagaoji/downloader.py` 的 `_unique_path()` |
 | 文件名安全化 | 标题中的 `\/:*?"<>|` 与换行替换为下划线，长度截断 | `bagaoji/downloader.py` 的 `safe_name()` |
 | 图集有序命名 | 按作品内顺序补零命名，便于按序查看 / 上传 | `bagaoji/downloader.py` 的 `download_media()` |
@@ -180,7 +181,7 @@
 | OpenAI 兼容调用 | 用标准库 urllib 调百炼 `/compatible-mode/v1/chat/completions`，默认 `deepseek-v4.1-flash-1017` | `bagaoji/summarize.py` 的 `summarize_text()` |
 | 总结来源 | 优先用视频转写稿，其次用图文笔记正文；视频还没有文案时提示先提取 | `bagaoji/server.py` 的 `_api_summarize()` |
 | 用户触发 | 工作台结果卡与解析历史里各有一个「总结」按钮，不自动调用 | `frontend/src/stores/summary.ts` |
-| 结果持久化 | 总结写回历史 payload，重新解析时不会被覆盖 | `bagaoji/history.py` 的 `save_summary()` / `_upsert()` |
+| 结果持久化 | 总结返回前端写回浏览器本地历史 payload，重新解析时不会被覆盖 | `frontend/src/stores/summary.ts`、`frontend/src/storage/history.ts` |
 | 配置读取 | 从 `backend/.env` 读取 `DASHSCOPE_API_KEY` / `BAILIAN_WS_HOST` / `SUMMARY_MODEL` | `bagaoji/config.py` 的 `summary_settings()` |
 | 可用性自检 | `/api/health` 返回 `summary.enabled` 与原因 | `bagaoji/summarize.py` 的 `summarize_ready()` |
 
@@ -193,10 +194,10 @@
 
 | 功能 | 说明 | 实现位置 |
 |---|---|---|
-| 按平台会话库 | 设置页为 B站、抖音、小红书、网易云、汽水独立保存 Cookie 与状态；CLI 仍保留显式 Cookie 优先级 | `bagaoji/platform_auth.py`、`bagaoji/auth.py` 的 `resolve()` |
+| 按平台会话库 | 设置页为 B站、抖音、小红书、网易云、汽水独立展示登录状态；Cookie 由前端保存在浏览器 IndexedDB，请求时随请求体传给后端；CLI 仍保留显式 Cookie 优先级 | `frontend/src/storage/platformSessions.ts`、`bagaoji/platform_auth.py`、`bagaoji/auth.py` 的 `resolve()` |
 | 扫码登录 | B站支持生成二维码、轮询等待/已扫码/确认状态并校验账号 | `bagaoji/platform_auth.py` 的 `start_qr_login()` / `poll_qr_login()` |
 | 受控网页登录 | B站、抖音、小红书、网易云打开独立 WebKit 官方登录窗口，登录后自动回传并保存或验证账号 | `bagaoji/browser_login.py`、`bagaoji/native/macos_web_login.swift` |
-| 会话持久化 | 默认写入 `~/.bagaoji/sessions.json`（权限 600），也可选择仅保留在内存 | `bagaoji/platform_auth.py` 的 `save_cookie()` |
+| 会话持久化 | 默认写入浏览器 IndexedDB（库名 `bagaoji`），也可选择仅保留在当前页面内存中；后端不落盘 | `frontend/src/storage/platformSessions.ts` |
 | 状态展示 | 设置页显示未登录、已保存、已登录、登录失效、验证失败、账号昵称与验证时间 | `frontend/src/components/PlatformLoginPanel.vue` |
 | 分平台调用 | 适配器通过 `self.cookie()` 只读取当前平台的登录态 | `bagaoji/adapters/base.py` 的 `cookie()` |
 | 两种文件格式 | JSON 映射表（按适配器名区分）、纯文本（TAB 分隔或单行裸 Cookie） | `bagaoji/auth.py` 的 `_from_cookie_file()` |

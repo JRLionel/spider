@@ -13,6 +13,7 @@ const running = computed(
 
 const items = [
   { to: '/', label: '工作台', icon: 'link' },
+  { to: '/netease-liked', label: '网易云喜欢', icon: 'heart' },
   { to: '/history', label: '解析历史', icon: 'clock' },
   { to: '/tasks', label: '下载任务', icon: 'download' },
   { to: '/settings', label: '设置', icon: 'gear' },
@@ -31,8 +32,8 @@ const activeIndex = computed(() => {
         <i></i><i></i><i></i><i></i>
       </span>
       <span class="brand-text">
-        <strong>文案捕手</strong>
-        <small>CAPTURE DESK</small>
+        <strong>Thunder</strong>
+        <small>视频 · 音乐 · 文案</small>
       </span>
     </RouterLink>
 
@@ -56,7 +57,7 @@ const activeIndex = computed(() => {
         <span class="dot" aria-hidden="true"></span>
         <span>{{ session.connected ? '本地服务已连接' : '本地服务未连接' }}</span>
       </div>
-      <div v-if="session.version" class="version mono">v{{ session.version }} / 127.0.0.1</div>
+      <div v-if="session.version" class="version mono">v{{ session.version }} · 127.0.0.1</div>
     </div>
 
     <span
@@ -96,53 +97,57 @@ const activeIndex = computed(() => {
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
-  padding: 24px 16px 20px;
-  border-right: 1px solid #293832;
+  padding: 20px 12px 16px;
+  border-right: 1px solid var(--line);
   background: var(--nav-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   color: var(--nav-ink);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 2px 6px 24px;
+  gap: 12px;
+  padding: 2px 8px 24px;
 }
 
 .signal-mark {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 3px;
-  width: 40px;
-  height: 40px;
-  padding: 9px 8px;
-  border-radius: 7px;
-  background: var(--signal);
-  box-shadow: 0 8px 20px -12px rgba(255, 90, 54, 0.9);
+  gap: 2.5px;
+  width: 36px;
+  height: 36px;
+  padding: 8px 7px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #2f9bff 0%, #0071e3 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 12px -4px rgba(0, 113, 227, 0.55);
 }
 
 .signal-mark i {
   display: block;
-  width: 3px;
+  width: 2.5px;
   border-radius: 2px;
-  background: #fff8f4;
+  background: #ffffff;
 }
 
 .signal-mark i:nth-child(1) {
-  height: 9px;
+  height: 8px;
 }
 
 .signal-mark i:nth-child(2) {
-  height: 18px;
+  height: 16px;
 }
 
 .signal-mark i:nth-child(3) {
-  height: 13px;
+  height: 11px;
 }
 
 .signal-mark i:nth-child(4) {
-  height: 21px;
+  height: 19px;
 }
 
 .brand-text {
@@ -153,65 +158,58 @@ const activeIndex = computed(() => {
 
 .brand-text strong {
   font-family: var(--font-display);
-  font-size: 19px;
-  font-weight: 800;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .brand-text small {
-  margin-top: 3px;
-  color: var(--signal);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 600;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
 }
 
 .nav-caption {
-  padding: 0 11px 8px;
-  color: #74847d;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+  padding: 0 12px 8px;
+  color: var(--faint);
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .nav-link {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 11px;
-  border-radius: var(--radius-m);
-  color: var(--nav-muted);
-  font-size: 13.5px;
+  gap: 12px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: var(--ink-soft);
+  font-size: 15px;
   font-weight: 500;
-  transition: background 0.16s var(--ease), color 0.16s var(--ease);
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
 
 .nav-link:hover {
   background: var(--nav-surface);
-  color: var(--nav-ink);
+  color: var(--ink);
 }
 
 .nav-link.is-active {
-  background: var(--nav-ink);
-  color: var(--nav-bg);
-  font-weight: 700;
-}
-
-.nav-link.is-active::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  left: 0;
-  width: 3px;
-  height: calc(100% - 16px);
-  border-radius: 0 2px 2px 0;
-  background: var(--signal);
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-weight: 600;
 }
 
 .nav-label {
@@ -221,28 +219,36 @@ const activeIndex = computed(() => {
 .nav-badge {
   display: grid;
   place-items: center;
-  min-width: 19px;
-  height: 19px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--signal);
-  color: #fff;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--apple-blue);
+  color: #ffffff;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .side-foot {
   margin-top: auto;
-  padding: 17px 8px 0;
-  border-top: 1px solid #2d3c36;
+  padding: 16px 12px 0;
+  border-top: 1px solid var(--line);
 }
 
 .status {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--nav-muted);
-  font-size: 11.5px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.status span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dot {
@@ -250,26 +256,29 @@ const activeIndex = computed(() => {
   height: 7px;
   flex-shrink: 0;
   border-radius: 50%;
-  background: #697871;
+  background: var(--ash);
 }
 
 .status.is-ok .dot,
 .top-status.is-ok .dot {
-  background: #39b79f;
-  box-shadow: 0 0 0 3px rgba(57, 183, 159, 0.16);
+  background: var(--apple-green);
+  box-shadow: 0 0 0 3px var(--jade-soft);
 }
 
 .version {
-  margin-top: 7px;
-  color: #6f7f78;
-  font-size: 9.5px;
+  margin-top: 6px;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .top-status {
   display: none;
   align-items: center;
   gap: 7px;
-  color: var(--nav-muted);
+  color: var(--muted);
   font-size: 11px;
 }
 
@@ -287,6 +296,8 @@ const activeIndex = computed(() => {
     width: 100%;
     height: auto;
     padding: 10px 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .brand {
@@ -294,9 +305,10 @@ const activeIndex = computed(() => {
   }
 
   .signal-mark {
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
     padding: 7px;
+    border-radius: 9px;
   }
 
   .brand-text strong {
@@ -321,22 +333,22 @@ const activeIndex = computed(() => {
     left: 0;
     z-index: 40;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     padding: 6px 6px calc(4px + var(--safe-bottom));
-    border-top: 1px solid var(--line-strong);
-    background: var(--surface);
-    box-shadow: 0 -12px 30px -24px rgba(21, 32, 28, 0.55);
+    border-top: 1px solid var(--line);
+    background: var(--tab-bg);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   }
 
   .tabbar-thumb {
     position: absolute;
     top: 6px;
     left: 6px;
-    width: calc((100% - 12px) / 4);
+    width: calc((100% - 12px) / 5);
     height: 34px;
-    border-radius: var(--radius-m);
+    border-radius: 10px;
     background: var(--signal-soft);
-    box-shadow: inset 0 0 0 1px rgba(255, 90, 54, 0.2);
     transform: translateX(calc(var(--i) * 100%));
     transition: transform 0.36s var(--ease-spring);
   }
@@ -365,7 +377,7 @@ const activeIndex = computed(() => {
 
   .tab-item.is-active {
     color: var(--signal-deep);
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .tab-badge {
@@ -377,9 +389,9 @@ const activeIndex = computed(() => {
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
-    border-radius: 999px;
+    border-radius: 980px;
     background: var(--signal);
-    color: #fff;
+    color: #ffffff;
     font-family: var(--font-mono);
     font-size: 9.5px;
   }

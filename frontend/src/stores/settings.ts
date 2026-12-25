@@ -4,7 +4,6 @@ export type OnlyMode = 'all' | 'video' | 'image' | 'audio'
 export type ImgMode = 'jpg' | 'raw' | 'webp'
 
 export interface Settings {
-  outDir: string
   imgMode: ImgMode
   only: OnlyMode
   workers: number
@@ -15,7 +14,6 @@ export interface Settings {
 const KEY = 'bagaoji.settings.v1'
 
 const defaults: Settings = {
-  outDir: '~/Desktop/扒稿',
   imgMode: 'jpg',
   only: 'all',
   workers: 4,

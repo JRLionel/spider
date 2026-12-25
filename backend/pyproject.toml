@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "bagaoji"
 version = "0.5.3"
-description = "扒稿机 —— 视频转文案，链接转原片。核心零依赖，语音转写可选接入百炼。"
+description = "Thunder —— 视频与音乐解析，文案提取与媒体下载。核心零依赖，语音转写可选接入百炼。"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }

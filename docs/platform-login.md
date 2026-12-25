@@ -27,42 +27,54 @@
 
 B站、抖音、小红书和网易云音乐都支持本机受控网页登录窗口。点击“网页登录”后，
 应用在独立、非持久化的 WebKit 窗口中打开对应平台官方登录页；用户在页面内自行
-完成登录。检测到该账号会话后，窗口关闭，Cookie 只通过本机进程管道交给后端验证
-或保存。该流程不读取用户日常浏览器的资料，也不要求用户打开开发者工具；当前支持
-macOS。
+完成登录。检测到该账号会话后，窗口关闭，Cookie 通过本机进程管道交给后端验证，
+再由前端保存到浏览器本地存储。该流程不读取用户日常浏览器的资料，也不要求用户
+打开开发者工具；原生窗口支持 macOS，以及装有 Microsoft Edge / Chrome 的 Windows
+（用独立临时窗口打开，不读取日常浏览器资料）。
+
+部署在无桌面的 Linux 服务器上时，后端会用无头 Chromium（默认 `/opt/bagaoji-chrome`）打开
+隔离的登录窗口，并把它以内嵌画布的形式推到当前浏览器中：可直接点击、滚动、键盘输入或粘贴，
+登录完成/取消/超时后自动关闭并清理临时目录，同样不读取用户电脑上的日常浏览器资料，任意
+Windows / macOS 浏览器均可使用。
+
+只有在服务端既无本机浏览器也无无头浏览器时，才不显示「网页登录」按钮，改用：
+
+- 扫码登录：B站与网易云音乐；
+- 导入 Cookie：所有平台都支持，按弹窗指引在新标签页完成官方登录后复制 Cookie；
+- 桌面端不受客户端系统限制，Windows / macOS / Linux 浏览器均可正常使用上述方式。
 
 各平台用于确认登录完成的会话标记分别为：B站 `SESSDATA`、抖音 `sessionid`、
 小红书 `web_session`、网易云音乐 `MUSIC_U`。B站与网易云会进一步调用平台账号
 接口验证状态；抖音和小红书不提供稳定校验接口，因此保存后显示“已保存”。
 
-B站另外保留应用内二维码登录。汽水音乐官网只提供客户端下载，VIP 播放使用客户端
-专用鉴权，当前网页工作台未接入该流程。
+B站与网易云音乐另外保留应用内二维码登录。汽水音乐官网只提供客户端下载，VIP 播放
+使用客户端专用鉴权，当前网页工作台未接入该流程。
 
 ## 3. 会话保存
 
-登录会话默认保存在：
+登录会话由前端保存在当前浏览器的 IndexedDB（库名 `bagaoji`）中，后端不落盘任何用户数据：
 
-```text
-~/.bagaoji/sessions.json
-```
+- 清空浏览器站点数据或更换浏览器后，登录会话会丢失，需要重新登录；
+- 用户在导入 Cookie 时可以选择“不记住”，此时会话只保存在当前页面内存中，刷新页面后失效；
+- 前端会把 Cookie 原文保存在浏览器本地，并在解析、读取喜欢列表等请求中随请求体传给后端；
+  界面列表只展示脱敏摘要；
+- 后端只按请求里的 `cookies` 映射把对应平台的 Cookie 交给适配器，不会跨平台混用。
 
-文件权限设置为 `600`。用户在导入 Cookie 时可以选择“不记住”，此时会话只保存在服务进程内存中，服务重启后失效。
-
-前端和接口响应只返回脱敏摘要，不返回 Cookie 原文。适配器通过 `auth.resolve(platform)` 按平台读取登录态，不会把一个平台的 Cookie 传给另一个平台。
+命令行工具仍兼容读取本地遗留的 `~/.bagaoji/sessions.json` / `cookies.json` / `cookies.txt`，但 Web 服务不再写入这些文件。
 
 ## 4. 接口
 
 ```text
-GET  /api/platform-auth
-POST /api/platform-auth/cookie
-POST /api/platform-auth/{platform}/qr/start
-GET  /api/platform-auth/{platform}/qr/{session_id}
-POST /api/platform-auth/{platform}/browser/start
-GET  /api/platform-auth/{platform}/browser/{session_id}
-DELETE /api/platform-auth/{platform}/browser/{session_id}
-POST /api/platform-auth/{platform}/verify
-POST /api/platform-auth/{platform}/logout
-POST /api/platform-auth/refresh
+POST   /api/platform-auth                         各平台登录状态（请求体携带 records）
+POST   /api/platform-auth/cookie                  验证并返回 Cookie 记录
+POST   /api/platform-auth/{platform}/qr/start     发起扫码登录
+GET    /api/platform-auth/{platform}/qr/{session_id}  查询扫码状态（确认时返回 record）
+POST   /api/platform-auth/{platform}/browser/start    打开受控网页登录
+GET    /api/platform-auth/{platform}/browser/{session_id}  查询状态（确认时返回 record）
+DELETE /api/platform-auth/{platform}/browser/{session_id}  取消网页登录
+POST   /api/platform-auth/{platform}/verify       验证登录状态（请求体携带 record）
+POST   /api/platform-auth/{platform}/logout       退出平台登录
+POST   /api/platform-auth/refresh                 批量刷新会话（请求体携带 records）
 ```
 
 ## 5. 验证范围

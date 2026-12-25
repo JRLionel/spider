@@ -31,7 +31,9 @@ import urllib.parse
 import urllib.request
 
 from ..access import set_access
-from ..models import MediaResult
+from ..models import MediaResult, VideoStream
+from ..textsource import set_lyric
+from . import _common
 from .base import Adapter
 
 __all__ = ["SodaAdapter"]
@@ -48,23 +50,11 @@ _ROUTER_KEY = "_ROUTER_DATA"
 # ---------------------------------------------------------------- 基础
 
 def host_of(url):
-    return (urllib.parse.urlparse(url or "").hostname or "").lower()
-
-
-def _match_host(host, domains):
-    return any(host == d or host.endswith("." + d) for d in domains)
+    return _common.host_of(url)
 
 
 def is_short_url(url):
-    return _match_host(host_of(url), SHORT_HOSTS)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_NO_REDIRECT = urllib.request.build_opener(_NoRedirect)
+    return _common.is_host(url, SHORT_HOSTS)
 
 
 def expand_short(url, timeout=25, hops=5):
@@ -72,18 +62,7 @@ def expand_short(url, timeout=25, hops=5):
 
     只读 `Location`、不去拉最终页面：分享页又大又慢，拉它既浪费又容易超时。
     """
-    current = url
-    for _ in range(hops):
-        req = urllib.request.Request(current, headers={"User-Agent": UA_MOBILE})
-        try:
-            with _NO_REDIRECT.open(req, timeout=timeout) as r:
-                return r.geturl() or current
-        except urllib.error.HTTPError as e:
-            loc = e.headers.get("Location")
-            if not loc:
-                raise
-            current = urllib.parse.urljoin(current, loc)
-    return current
+    return _common.expand_short(url, UA_MOBILE, timeout=timeout, hops=hops)
 
 
 def track_id_of(url):
@@ -92,29 +71,10 @@ def track_id_of(url):
     return v[0] if v and v[0].isdigit() else None
 
 
-def _slice_json(s, start):
-    """从 `s[start]`（应为 `{`）起按大括号平衡截出 JSON，跳过字符串内部。"""
-    depth, in_str, quote, esc = 0, False, "", False
-    for i in range(start, len(s)):
-        c = s[i]
-        if in_str:
-            if esc:
-                esc = False
-            elif c == "\\":
-                esc = True
-            elif c == quote:
-                in_str = False
-            continue
-        if c in ('"', "'"):
-            in_str, quote = True, c
-            continue
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return s[start:i + 1]
-    return None
+def ugc_video_id_of(url):
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url or "").query)
+    v = q.get("ugc_video_id") or []
+    return v[0] if v and v[0].isdigit() else None
 
 
 def parse_router_data(html):
@@ -125,7 +85,7 @@ def parse_router_data(html):
     j = html.find("{", i)
     if j < 0:
         return None
-    blob = _slice_json(html, j)
+    blob = _common.slice_json(html, j)
     if not blob:
         return None
     try:
@@ -139,6 +99,26 @@ def audio_option(data):
     track_page = ((data or {}).get("loaderData") or {}).get("track_page") or {}
     option = track_page.get("audioWithLyricsOption")
     return option if isinstance(option, dict) else None
+
+
+def video_option(data):
+    """定位 `ugc_video_page.videoOptions`（含视频直链、标题与音轨的分享页）。"""
+    page = ((data or {}).get("loaderData") or {}).get("ugc_video_page") or {}
+    option = page.get("videoOptions")
+    if isinstance(option, dict) and option.get("url"):
+        return option
+    return None
+
+
+def _video_preview_info(option):
+    """判断 ugc_video 的公开范围是整段还是试听片段。"""
+    full_ms = int(float(option.get("duration") or 0) * 1000)
+    start, end = option.get("previewStart"), option.get("previewEnd")
+    dur = int((end - start) * 1000) if (start is not None and end is not None) else None
+    if dur and full_ms and dur < full_ms - 1000:
+        return {"is_preview": True, "start_ms": int(float(start or 0) * 1000),
+                "duration_ms": dur, "full_duration_ms": full_ms}
+    return {"is_preview": False, "full_duration_ms": full_ms or None}
 
 
 def to_lrc(sentences):
@@ -213,22 +193,31 @@ class SodaAdapter(Adapter):
             source="soda/share-page",
         )
 
-        # 1) 取 track_id（短链先展开）
+        # 1) 取 track_id / ugc_video_id（短链先展开）
         target = url
         track_id = track_id_of(target)
-        if not track_id:
+        video_id = ugc_video_id_of(target)
+        if not track_id and not video_id:
             try:
                 target = expand_short(url, timeout=min(timeout, 25))
             except Exception as e:
                 res.error = "短链展开失败：%s" % e
                 return res
             track_id = track_id_of(target)
-        if not track_id:
-            res.error = ("链接里没有找到 track_id。请用汽水音乐 App 分享出来的链接"
+            video_id = ugc_video_id_of(target)
+        if not track_id and not video_id:
+            res.error = ("链接里没有找到 track_id 或 ugc_video_id。"
+                         "请用汽水音乐 App 分享出来的链接"
                          "（形如 https://qishui.douyin.com/s/xxxx/）。")
             return res
-        res.item_id = track_id
-        res.item_url = "%s?track_id=%s" % (SHARE_URL, track_id)
+        res.item_id = track_id or video_id
+        if track_id:
+            res.item_url = "%s?track_id=%s" % (SHARE_URL, track_id)
+        elif "ugc_video" in target:
+            res.item_url = target
+        else:
+            res.item_url = ("https://music.douyin.com/qishui/share/ugc_video"
+                            "?ugc_video_id=%s" % video_id)
 
         # 2) 拉分享页（必须移动端 UA）
         try:
@@ -243,13 +232,20 @@ class SodaAdapter(Adapter):
             res.error = "请求分享页失败：%s" % e
             return res
 
-        # 3) 内嵌 JSON
+        # 3) 内嵌 JSON：曲目页 / 含视频的 ugc_video 分享页
         data = parse_router_data(html)
         option = audio_option(data)
-        if option is None:
-            res.error = ("分享页里没有曲目数据（链接可能已失效，或页面结构已变）。"
-                         "若桌面 UA 请求会走到这里——本专线只认移动端页面。")
-            return res
+        if option is not None:
+            return self._parse_track(res, option, track_id or "")
+        video = video_option(data)
+        if video is not None:
+            return self._parse_video(res, video)
+        res.error = ("分享页里没有曲目数据（链接可能已失效，或页面结构已变）。"
+                     "若桌面 UA 请求会走到这里——本专线只认移动端页面。")
+        return res
+
+    def _parse_track(self, res, option, track_id):
+        """普通曲目分享页：元信息 + 歌词 + 音频直链。"""
         track_info = option.get("trackInfo") or {}
         artists = [a.get("name") for a in (track_info.get("artists") or [])
                    if isinstance(a, dict) and a.get("name")]
@@ -271,8 +267,7 @@ class SodaAdapter(Adapter):
         res.extra.update(_preview_info(option))
 
         lyric = to_lrc(((option.get("lyrics") or {}).get("sentences")) or [])
-        if lyric:
-            res.extra["lyric"] = lyric
+        set_lyric(res, lyric)
 
         if not res.audio_url:
             res.error = "元信息已取到，但页面没有给出试听直链。"
@@ -292,5 +287,58 @@ class SodaAdapter(Adapter):
             set_access(
                 res, "full",
                 message="平台公开分享页给出了完整可播直链。",
+            )
+        return res
+
+    def _parse_video(self, res, option):
+        """ugc_video 分享页：只给视频直链，音频在下载时从视频中提取。"""
+        video_url = option.get("url") or None
+        res.ok = True
+        # 汽水音乐来源统一按音乐结果展示（只保留媒体）
+        res.kind = "audio"
+        res.title = (option.get("videoName") or "").strip() or None
+        res.author = (option.get("artistName") or "").strip() or None
+        res.cover = option.get("coverURL") or option.get("firstFrameURL") or None
+        res.duration = float(option.get("duration") or 0) or None
+        width = option.get("width")
+        height = option.get("height")
+        res.video_streams = [VideoStream(
+            url=video_url,
+            width=int(width) if width else None,
+            height=int(height) if height else None,
+            duration=res.duration,
+            quality=("%sx%s" % (width, height)) if width and height else None,
+        )]
+        # 页面没有单独音频直链：音频入口指向同一个视频，下载时只提取原始音轨
+        res.audio_url = video_url
+        res.extra = {
+            "page": "ugc_video",
+            "track_id": str(option.get("video_id") or res.item_id or ""),
+            "video_id": str(option.get("video_id") or ""),
+            "width": width,
+            "height": height,
+            "playable_level": option.get("group_playable_level"),
+            "audio_from_video": True,
+            "audio_ext": ".m4a",
+        }
+        res.extra.update(_video_preview_info(option))
+        if not video_url:
+            res.error = "元信息已取到，但页面没有给出视频直链。"
+            set_access(
+                res, "metadata_only",
+                membership_required=str(option.get("group_playable_level") or "").lower()
+                in ("pay", "vip"),
+                message="仅取得公开元信息，页面没有给出可播放直链。",
+            )
+        elif res.extra.get("is_preview"):
+            set_access(
+                res, "preview",
+                membership_required=True,
+                message="平台只公开试听片段；不绕过会员或付费限制，下载会标注为试听。",
+            )
+        else:
+            set_access(
+                res, "full",
+                message="平台公开分享页给出了完整视频；音频下载时从视频中直接提取。",
             )
         return res

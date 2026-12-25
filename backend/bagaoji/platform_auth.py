@@ -2,8 +2,10 @@
 # -*- coding: utf-8 -*-
 """按平台管理登录态、二维码登录与状态验证。
 
-真实 Cookie 只保存在本地内存或 ``~/.bagaoji/sessions.json``（权限 600）。
-返回给前端的始终是脱敏状态，不回传 Cookie 原文。
+Web 服务端不持久化任何登录态：Cookie 由前端保存在浏览器本地存储（IndexedDB），
+每次请求随请求体传入；登录 / 验证结果也原样返回前端自行保存。本模块只负责
+平台定义、验证与登录流程编排。``~/.bagaoji/sessions.json`` 仅保留只读兼容，
+供命令行工具继续读取历史遗留的本地会话文件。
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .adapters import netease as netease_adapter
 from .auth import COOKIE_DIR, mask, normalize
 from . import browser_login
 
@@ -26,16 +29,18 @@ __all__ = [
     "PLATFORMS",
     "PlatformAuthError",
     "snapshot",
+    "build_cookie_record",
+    "verify_record",
+    "verify_records",
     "resolve_cookie",
-    "save_cookie",
-    "verify_platform",
-    "verify_all",
     "logout",
     "start_qr_login",
     "poll_qr_login",
     "start_browser_login",
     "poll_browser_login",
     "cancel_browser_login",
+    "browser_login_input",
+    "browser_login_frames",
     "reset_runtime",
 ]
 
@@ -91,7 +96,7 @@ PLATFORMS = [
         "requirement": "required",
         "requirement_label": "必须登录",
         "benefit": "匿名可读取公开元信息与歌词；音频直链需要登录态及对应歌曲权益。",
-        "login_modes": ["browser", "cookie"],
+        "login_modes": ["browser", "qr", "cookie"],
         "login_url": "https://music.163.com/#/login",
         "verify_supported": True,
     },
@@ -110,7 +115,6 @@ PLATFORMS = [
 
 _DEFS = {item["name"]: item for item in PLATFORMS}
 _LOCK = threading.RLock()
-_RUNTIME_ONLY = {}
 _QR_SESSIONS = {}
 _BROWSER_SESSIONS = {}
 _BROWSER_COOKIE_NAMES = {
@@ -125,75 +129,45 @@ _BROWSER_URLS = {
     "xhs": "https://www.xiaohongshu.com/explore",
     "netease": "https://music.163.com/#/login",
 }
+# 内嵌窗口（窄屏手机视口）专用的登录页：手机版页面排版完整，不会横向溢出
+_BROWSER_EMBED = {
+    "bilibili": {
+        "url": "https://passport.bilibili.com/h5-app/passport/login",
+        "mobile": True,
+    },
+    "netease": {
+        "url": "https://music.163.com/m/login",
+        "mobile": True,
+    },
+}
 
 
 class PlatformAuthError(Exception):
     """登录流程中可直接展示给用户的错误。"""
 
 
-# ---------------------------------------------------------------- 本地会话存储
-
-def _empty_store():
-    return {"version": 1, "platforms": {}}
-
+# ---------------------------------------------------------------- 会话记录（只读兼容）
 
 def _read_store():
+    """只读兼容命令行工具遗留的本地会话文件；Web 服务不再写入该文件。"""
     path = os.path.expanduser(SESSIONS_PATH)
     if not os.path.isfile(path):
-        return _empty_store()
+        return {"version": 1, "platforms": {}}
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
-        return _empty_store()
+        return {"version": 1, "platforms": {}}
     if not isinstance(data, dict) or not isinstance(data.get("platforms"), dict):
-        return _empty_store()
+        return {"version": 1, "platforms": {}}
     return data
 
 
-def _write_store(data):
-    path = os.path.expanduser(SESSIONS_PATH)
-    directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    temp = "%s.tmp.%s" % (path, os.getpid())
-    with open(temp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(temp, path)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
-    return path
-
-
-def _record(platform):
-    with _LOCK:
-        if platform in _RUNTIME_ONLY:
-            return copy.deepcopy(_RUNTIME_ONLY[platform])
-        data = _read_store()
-        value = data["platforms"].get(platform)
-        return copy.deepcopy(value) if isinstance(value, dict) else {}
-
-
-def _store_record(platform, record):
-    with _LOCK:
-        if record.get("remember"):
-            _RUNTIME_ONLY.pop(platform, None)
-            data = _read_store()
-            data["platforms"][platform] = copy.deepcopy(record)
-            _write_store(data)
-        else:
-            _RUNTIME_ONLY[platform] = copy.deepcopy(record)
-
-
-def _delete_record(platform):
-    with _LOCK:
-        _RUNTIME_ONLY.pop(platform, None)
-        data = _read_store()
-        if platform in data["platforms"]:
-            data["platforms"].pop(platform, None)
-            _write_store(data)
+def _record_from(records, platform):
+    if not isinstance(records, dict):
+        return {}
+    value = records.get(platform)
+    return copy.deepcopy(value) if isinstance(value, dict) else {}
 
 
 def _definition(platform):
@@ -206,7 +180,7 @@ def _definition(platform):
 
 def _public_platform(platform, definition=None, record=None):
     name, definition = _definition(platform)
-    record = record if record is not None else _record(name)
+    record = record if record is not None else {}
     cookie = normalize(record.get("cookie"))
     login_available = bool(definition["login_modes"])
     status = record.get("status") if cookie else "logged_out"
@@ -257,7 +231,7 @@ def _public_platform(platform, definition=None, record=None):
     }
 
 
-def _store_verified_cookie(
+def _verified_record(
     platform,
     definition,
     cookie,
@@ -266,7 +240,7 @@ def _store_verified_cookie(
     timeout=15,
     account=None,
 ):
-    """验证并保存来自扫码或受控网页窗口的 Cookie，返回脱敏状态。"""
+    """验证来自导入 / 扫码 / 受控网页窗口的 Cookie，返回待前端保存的记录。"""
     value = normalize(cookie)
     if not value:
         raise PlatformAuthError("平台未返回有效登录会话")
@@ -286,9 +260,16 @@ def _store_verified_cookie(
             else:
                 status = "expired"
                 message = result.get("message") or "登录态验证失败"
+                verified_at = now
         except Exception as e:                   # noqa: BLE001 - 网络失败保留会话
-            message = "登录已完成，暂时无法验证账号：%s" % e
-    record = {
+            message = (
+                "登录态已保存，暂时无法验证：%s" % e
+                if source == "cookie"
+                else "登录已完成，暂时无法验证账号：%s" % e
+            )
+    if source == "cookie" and not message and status == "saved":
+        message = "登录态已保存；该平台暂不提供自动状态校验。"
+    return {
         "cookie": value,
         "remember": bool(remember),
         "status": status,
@@ -298,15 +279,25 @@ def _store_verified_cookie(
         "message": message,
         "source": source,
     }
-    _store_record(platform, record)
-    return _public_platform(platform, definition, record)
 
 
-def snapshot():
-    rows = [_public_platform(item["name"]) for item in PLATFORMS]
+def snapshot(records=None):
+    """生成平台登录状态快照。
+
+    ``records`` 为前端传入的会话记录；不传时只读兼容本地遗留的会话文件
+    （供命令行工具使用），Web 服务始终显式传入。
+    """
+    if records is None:
+        records = _read_store().get("platforms") or {}
+    rows = [
+        _public_platform(item["name"], record=_record_from(records, item["name"]))
+        for item in PLATFORMS
+    ]
     return {
         "platforms": rows,
-        "storage_path": os.path.expanduser(SESSIONS_PATH),
+        "storage_path": "浏览器本地存储（IndexedDB）",
+        "native_browser_login": browser_login.native_supported(),
+        "embedded_browser_login": browser_login.embedded_supported(),
         "summary": {
             "saved": sum(1 for row in rows if row["session_saved"]),
             "logged_in": sum(1 for row in rows if row["logged_in"]),
@@ -315,11 +306,12 @@ def snapshot():
 
 
 def resolve_cookie(name):
-    """供适配器按平台读取已保存的登录态。"""
+    """命令行兼容：按平台读取本地遗留会话文件中的登录态。"""
     platform = str(name or "").strip().lower()
     if platform not in _DEFS or not _DEFS[platform]["login_modes"]:
         return None
-    record = _record(platform)
+    records = _read_store().get("platforms") or {}
+    record = _record_from(records, platform)
     if record.get("status") == "expired":
         return None
     return normalize(record.get("cookie"))
@@ -418,62 +410,33 @@ _VERIFIERS = {
 }
 
 
-def save_cookie(platform, cookie, remember=True, timeout=15):
-    """保存手动导入的 Cookie；可验证的平台立即验证。"""
+def build_cookie_record(platform, cookie, remember=True, timeout=15):
+    """验证手动导入的 Cookie，返回 (脱敏状态, 待前端保存的记录)。"""
     platform, definition = _definition(platform)
     if "cookie" not in definition["login_modes"]:
         raise PlatformAuthError("%s 当前版本不支持导入 Cookie" % definition["label"])
-    value = normalize(cookie)
-    if not value:
+    if not normalize(cookie):
         raise PlatformAuthError("Cookie 不能为空")
-    now = time.time()
-    status = "saved"
-    account = {}
-    verified_at = None
-    message = "登录态已保存；该平台暂不提供自动状态校验。"
-    verifier = _VERIFIERS.get(platform)
-    if verifier and definition["verify_supported"]:
-        try:
-            result = verifier(value, timeout=timeout)
-            if result.get("valid"):
-                status = "logged_in"
-                account = result.get("account") or {}
-                verified_at = now
-                message = ""
-            else:
-                status = "expired"
-                message = result.get("message") or "登录态验证失败"
-                verified_at = now
-        except Exception as e:                   # noqa: BLE001 - 网络失败保留导入值
-            message = "登录态已保存，暂时无法验证：%s" % e
-    record = {
-        "cookie": value,
-        "remember": bool(remember),
-        "status": status,
-        "account": account,
-        "updated_at": now,
-        "verified_at": verified_at,
-        "message": message,
-        "source": "cookie",
-    }
-    _store_record(platform, record)
-    return _public_platform(platform, definition, record)
+    record = _verified_record(
+        platform, definition, cookie, remember, "cookie", timeout=timeout
+    )
+    return _public_platform(platform, definition, record), record
 
 
-def verify_platform(platform, timeout=15):
+def verify_record(platform, record, timeout=15):
+    """验证前端传入的一条会话记录，返回 (脱敏状态, 更新后的记录)。"""
     platform, definition = _definition(platform)
-    record = _record(platform)
+    record = copy.deepcopy(record) if isinstance(record, dict) else {}
     if not definition["login_modes"]:
-        return _public_platform(platform, definition, record)
+        return _public_platform(platform, definition, record), record
     cookie = normalize(record.get("cookie"))
     if not cookie:
-        return _public_platform(platform, definition, record)
+        return _public_platform(platform, definition, record), record
     verifier = _VERIFIERS.get(platform)
     if verifier is None or not definition["verify_supported"]:
         record["status"] = "saved"
         record["message"] = "该平台暂不提供自动状态校验。"
-        _store_record(platform, record)
-        return _public_platform(platform, definition, record)
+        return _public_platform(platform, definition, record), record
     now = time.time()
     try:
         result = verifier(cookie, timeout=timeout)
@@ -489,20 +452,30 @@ def verify_platform(platform, timeout=15):
         record["status"] = "error"
         record["message"] = "状态验证失败：%s" % e
     record["updated_at"] = now
-    _store_record(platform, record)
-    return _public_platform(platform, definition, record)
+    return _public_platform(platform, definition, record), record
 
 
-def verify_all(timeout=15):
+def verify_records(records, timeout=15):
+    """批量验证前端传入的会话记录，返回 (状态快照, 更新后的记录表)。"""
+    source = records if isinstance(records, dict) else {}
+    updated = {}
+    for name, record in source.items():
+        if isinstance(record, dict):
+            updated[str(name).strip().lower()] = copy.deepcopy(record)
     for definition in PLATFORMS:
-        if definition["verify_supported"] and _record(definition["name"]).get("cookie"):
-            verify_platform(definition["name"], timeout=timeout)
-    return snapshot()
+        name = definition["name"]
+        record = updated.get(name)
+        if not isinstance(record, dict) or not record.get("cookie"):
+            continue
+        if not definition["verify_supported"]:
+            continue
+        _row, new_record = verify_record(name, record, timeout=timeout)
+        updated[name] = new_record
+    return snapshot(updated), updated
 
 
 def logout(platform):
     platform, definition = _definition(platform)
-    _delete_record(platform)
     return _public_platform(platform, definition, {})
 
 
@@ -557,8 +530,63 @@ def _bili_qr_poll(key, timeout=15):
     return {"status": "confirmed", "message": "登录成功", "cookie": cookie}
 
 
+def _netease_weapi(path, payload, timeout=15):
+    """调用网易云 weapi 接口；新版风控下明文 /api 扫码确认会返回 8821。"""
+    body = netease_adapter.weapi_params(payload)
+    result, headers = _request_json(
+        "https://music.163.com/weapi/" + path,
+        method="POST",
+        data=body,
+        headers={
+            "Referer": "https://music.163.com/",
+            "Cookie": "os=pc; appver=8.9.75",
+            "Origin": "https://music.163.com",
+        },
+        timeout=timeout,
+    )
+    return result, headers
+
+
+def _netease_qr_start(timeout=15):
+    payload, _ = _netease_weapi("login/qrcode/unikey", {"type": 1}, timeout=timeout)
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    key = payload.get("unikey") or data.get("unikey")
+    if payload.get("code") != 200 or not key:
+        raise PlatformAuthError(payload.get("message") or "无法生成网易云登录二维码")
+    url = "https://music.163.com/login?codekey=%s" % urllib.parse.quote(str(key))
+    return str(key), url
+
+
+def _netease_qr_poll(key, timeout=15):
+    payload, headers = _netease_weapi(
+        "login/qrcode/client/login",
+        {"key": key, "type": 1},
+        timeout=timeout,
+    )
+    code = payload.get("code")
+    if code == 800:
+        return {"status": "expired", "message": "二维码已过期"}
+    if code == 801:
+        return {"status": "waiting", "message": "等待扫码"}
+    if code == 802:
+        return {"status": "scanned", "message": "已扫码，请在手机上确认"}
+    if code != 803:
+        message = payload.get("message") or "登录失败"
+        if payload.get("code") in (8810, 8821, 8822):
+            message = "平台风控拦截（code=%s），请改用「网页登录」完成登录" % payload.get("code")
+        return {"status": "error", "message": message}
+    cookie = _merge_cookie_parts(
+        _cookie_from_headers(headers),
+        payload.get("cookie") if isinstance(payload.get("cookie"), str) else "",
+    )
+    if not cookie:
+        return {"status": "error", "message": "登录成功但平台未返回会话"}
+    return {"status": "confirmed", "message": "登录成功", "cookie": cookie}
+
+
 _QR_PROVIDERS = {
     "bilibili": (_bili_qr_start, _bili_qr_poll),
+    "netease": (_netease_qr_start, _netease_qr_poll),
 }
 
 
@@ -636,7 +664,7 @@ def poll_qr_login(platform, session_id, timeout=15):
             "platform": None,
         }
 
-    row = _store_verified_cookie(
+    record = _verified_record(
         platform,
         definition,
         result["cookie"],
@@ -645,6 +673,7 @@ def poll_qr_login(platform, session_id, timeout=15):
         timeout=timeout,
         account=result.get("account"),
     )
+    row = _public_platform(platform, definition, record)
     with _LOCK:
         if session_id in _QR_SESSIONS:
             _QR_SESSIONS[session_id]["status"] = "confirmed"
@@ -653,6 +682,7 @@ def poll_qr_login(platform, session_id, timeout=15):
         "status": "confirmed",
         "message": row.get("message") or "登录成功",
         "platform": row,
+        "record": record,
     }
 
 
@@ -684,6 +714,7 @@ def _run_browser_login(session_id, platform, remember, timeout):
         cookie_name,
         "登录%s" % _DEFS[platform]["label"],
         timeout=timeout,
+        embed=_BROWSER_EMBED.get(platform),
     )
     with _LOCK:
         item = _BROWSER_SESSIONS.get(session_id)
@@ -713,7 +744,7 @@ def _run_browser_login(session_id, platform, remember, timeout):
             status="waiting",
             message="正在验证账号",
         )
-        row = _store_verified_cookie(
+        record = _verified_record(
             platform,
             _DEFS[platform],
             cookie,
@@ -721,12 +752,14 @@ def _run_browser_login(session_id, platform, remember, timeout):
             "browser",
             timeout=15,
         )
+        row = _public_platform(platform, _DEFS[platform], record)
     except browser_login.BrowserLoginCancelled as e:
         _set_browser_state(
             session_id,
             status="cancelled",
             message=str(e),
             platform_state=None,
+            platform_record=None,
         )
     except Exception as e:                       # noqa: BLE001 - 后台登录边界
         _set_browser_state(
@@ -734,6 +767,7 @@ def _run_browser_login(session_id, platform, remember, timeout):
             status="error",
             message=str(e),
             platform_state=None,
+            platform_record=None,
         )
     else:
         if row.get("status") == "expired":
@@ -742,6 +776,7 @@ def _run_browser_login(session_id, platform, remember, timeout):
                 status="error",
                 message=row.get("message") or "登录态验证失败",
                 platform_state=row,
+                platform_record=record,
             )
         else:
             _set_browser_state(
@@ -749,6 +784,7 @@ def _run_browser_login(session_id, platform, remember, timeout):
                 status="confirmed",
                 message=row.get("message") or "登录成功",
                 platform_state=row,
+                platform_record=record,
             )
 
 
@@ -772,6 +808,7 @@ def start_browser_login(platform, remember=True, timeout=BROWSER_TTL):
             "cancel_event": threading.Event(),
             "launcher": None,
             "platform_state": None,
+            "platform_record": None,
         }
     worker = threading.Thread(
         target=_run_browser_login,
@@ -798,6 +835,7 @@ def poll_browser_login(platform, session_id):
             "status": item["status"],
             "message": item.get("message") or "",
             "platform": copy.deepcopy(item.get("platform_state")),
+            "record": copy.deepcopy(item.get("platform_record")),
         }
     return result
 
@@ -817,8 +855,59 @@ def cancel_browser_login(platform, session_id):
     return {"status": "cancelled", "message": "登录已取消"}
 
 
+def _browser_launcher(platform, session_id, wait=0.0):
+    platform, _ = _definition(platform)
+    deadline = time.monotonic() + wait
+    while True:
+        with _LOCK:
+            item = _BROWSER_SESSIONS.get(session_id)
+            if not item or item["platform"] != platform:
+                raise PlatformAuthError("网页登录会话不存在或已过期")
+            launcher = item.get("launcher")
+            status = item.get("status")
+        if launcher is not None:
+            break
+        if status in ("error", "cancelled", "confirmed"):
+            raise PlatformAuthError("网页登录会话已结束")
+        if time.monotonic() >= deadline:
+            raise PlatformAuthError("登录窗口尚未就绪，请稍候重试")
+        time.sleep(0.1)
+    if not getattr(launcher, "embedded", False):
+        raise PlatformAuthError("当前登录会话不是内嵌窗口模式")
+    return launcher
+
+
+def browser_login_input(platform, session_id, event):
+    launcher = _browser_launcher(platform, session_id, wait=2.0)
+    try:
+        launcher.dispatch_input(event)
+    except browser_login.BrowserLoginError as e:
+        raise PlatformAuthError(str(e))
+    return {"ok": True}
+
+
+def browser_login_frames(platform, session_id):
+    platform, _ = _definition(platform)
+    deadline = time.monotonic() + 12.0
+    while True:
+        with _LOCK:
+            item = _BROWSER_SESSIONS.get(session_id)
+            if not item or item["platform"] != platform:
+                return iter(())
+            launcher = item.get("launcher")
+            status = item.get("status")
+        if launcher is not None:
+            break
+        if status in ("error", "cancelled", "confirmed") or time.monotonic() >= deadline:
+            return iter(())
+        time.sleep(0.1)
+    if not getattr(launcher, "embedded", False):
+        return iter(())
+    return launcher.frame_stream()
+
+
 def reset_runtime():
-    """测试辅助：清空内存会话与二维码缓存，不删除磁盘文件。"""
+    """测试辅助：清空内存会话与二维码缓存。"""
     with _LOCK:
         launchers = [
             item.get("launcher") for item in _BROWSER_SESSIONS.values()
@@ -827,6 +916,5 @@ def reset_runtime():
     for launcher in launchers:
         launcher.cancel()
     with _LOCK:
-        _RUNTIME_ONLY.clear()
         _QR_SESSIONS.clear()
         _BROWSER_SESSIONS.clear()

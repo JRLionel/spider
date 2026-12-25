@@ -22,6 +22,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from .asr import extract_audio_track
 from .models import MediaResult
 
 __all__ = [
@@ -231,12 +232,19 @@ def download_media(res, media_dir, timeout=180, verbose=True, image_workers=4,
     if not all_videos:
         streams = streams[:1]
     streams = streams[:4]                  # 上限，避免一次拉过多大文件
-    audios = [res.audio_url] if (want_audio and res.audio_url) else []
+    # 音频直接从视频提取的来源（如汽水音乐 ugc_video，以及只选音频下载的视频结果）：
+    # 下载时提取，不重复拉流
+    audio_from_video = want_audio and (
+        (bool(res.audio_url) and bool((res.extra or {}).get("audio_from_video")))
+        or (only == "audio" and not res.audio_url and bool(streams))
+    )
+    audios = [res.audio_url] if (
+        want_audio and res.audio_url and not audio_from_video) else []
     images = list(res.image_items or []) if want_image else []
     access = (res.extra or {}).get("access") or {}
     access_mode = access.get("mode") or ""
 
-    if not (want_video and streams or audios or images):
+    if not (want_video and streams or audios or images or audio_from_video):
         if only:
             log("  ⚠️ 没有可下载的 %s（该作品可能是纯文字笔记）" % only)
         else:
@@ -244,7 +252,9 @@ def download_media(res, media_dir, timeout=180, verbose=True, image_workers=4,
         return saved
 
     # --- 视频：串行，且主域名失败时自动切备用域名
-    for i, s in enumerate(streams, 1):
+    local_video = None
+    video_streams = streams if want_video else []
+    for i, s in enumerate(video_streams, 1):
         cands = [s.url] + [b for b in (s.backups or []) if b]
         ext = guess_ext(s.url, ".mp4")
         name = "%s%s" % (base, ext) if i == 1 else "%s_%d%s" % (base, i, ext)
@@ -271,10 +281,74 @@ def download_media(res, media_dir, timeout=180, verbose=True, image_workers=4,
             if verbose:
                 log("    ✅ 完成 %s -> %s" % (human(n), fp))
             saved.append({"kind": "video", "path": fp, "bytes": n, "url": s.url})
+            if local_video is None:
+                local_video = fp
         else:
             log("    ❌ 失败：%s" % err)
             saved.append({"kind": "video", "path": None, "bytes": 0,
                           "url": s.url, "error": err})
+
+    # --- 从视频提取音频：复用 asr.extract_audio_track，只做流复制不转码
+    if audio_from_video:
+        ext = (res.extra or {}).get("audio_ext") or ".m4a"
+        suffix = "试听片段" if access_mode == "preview" else "音频"
+        name = "%s_%s%s" % (base, suffix, ext)
+        dest = _unique_path(os.path.join(media_dir, name))
+        source_url = res.audio_url or (streams[0].url if streams else None)
+        meta = {"kind": "audio", "index": 1, "total": 1,
+                "name": os.path.basename(dest), "key": dest,
+                "url": source_url}
+        if verbose:
+            log("  ⬇ 音频（从视频提取）：%s" % os.path.basename(dest))
+        _emit(progress, dict(meta, type="file_start"))
+        ok, n, err, fp = False, 0, None, dest
+        try:
+            if local_video:
+                extract_audio_track(local_video, dest, timeout=timeout)
+            else:
+                candidates = []
+                if streams:
+                    first = streams[0]
+                    candidates = [first.url] + [b for b in (first.backups or []) if b]
+                elif res.audio_url:
+                    candidates = [res.audio_url]
+                last = None
+                for cu in candidates:
+                    try:
+                        extract_audio_track(cu, dest, referer=referer,
+                                            timeout=timeout)
+                        last = None
+                        break
+                    except Exception as e:       # noqa: BLE001 - 尝试备用地址
+                        last = e
+                        try:
+                            if os.path.exists(dest):
+                                os.remove(dest)
+                        except OSError:
+                            pass
+                if last is not None:
+                    raise last
+            if os.path.isfile(dest):
+                n = os.path.getsize(dest)
+                ok = n > 0
+                if not ok:
+                    err = "提取出的音频文件为空"
+            else:
+                err = "未能生成音频文件"
+        except Exception as e:                   # noqa: BLE001 - 单文件失败不中断
+            err = str(e)
+        _emit(progress, dict(meta, type="file_done", path=fp if ok else None,
+                             bytes=n, error=None if ok else err))
+        if ok:
+            if verbose:
+                log("    ✅ 完成 %s -> %s" % (human(n), fp))
+            saved.append({"kind": "audio", "path": fp, "bytes": n,
+                          "url": source_url, "access_mode": access_mode or None})
+        else:
+            log("    ❌ 失败：%s" % err)
+            saved.append({"kind": "audio", "path": None, "bytes": 0,
+                          "url": source_url, "error": err,
+                          "access_mode": access_mode or None})
 
     # --- 音频：串行
     if audios and access_mode == "preview" and verbose:

@@ -6,8 +6,15 @@ import type {
   Health,
   PlatformAuthInfo,
   PlatformAuthResponse,
+  PlatformSessionRecord,
   SummaryInfo,
 } from '../api/types'
+import {
+  loadPlatformSessions,
+  persistPlatformRecord,
+  platformRecords,
+  removePlatformRecord,
+} from '../storage/platformSessions'
 
 export const session = reactive({
   checked: false,
@@ -22,6 +29,8 @@ export const session = reactive({
   userAdapterDir: '',
   platforms: [] as PlatformAuthInfo[],
   storagePath: '',
+  nativeBrowserLogin: true,
+  embeddedBrowserLogin: false,
   savedSessions: 0,
   loggedInPlatforms: 0,
   asr: {
@@ -53,6 +62,8 @@ function applyAuth(auth: PlatformAuthResponse): void {
   session.storagePath = auth.storage_path
   session.savedSessions = auth.summary.saved
   session.loggedInPlatforms = auth.summary.logged_in
+  session.nativeBrowserLogin = auth.native_browser_login !== false
+  session.embeddedBrowserLogin = auth.embedded_browser_login === true
 }
 
 export async function refreshSession(): Promise<void> {
@@ -61,7 +72,8 @@ export async function refreshSession(): Promise<void> {
   try {
     const health = await api.health()
     const adapters = await api.adapters()
-    const auth = await api.platformAuth()
+    await loadPlatformSessions()
+    const auth = await api.platformAuth(platformRecords())
     applyHealth(health)
     session.adapters = adapters.adapters
     session.userAdapterDir = adapters.user_adapter_dir
@@ -78,7 +90,8 @@ export async function refreshSession(): Promise<void> {
 }
 
 export async function refreshAuth(): Promise<void> {
-  const auth = await api.platformAuth()
+  await loadPlatformSessions()
+  const auth = await api.platformAuth(platformRecords())
   applyAuth(auth)
 }
 
@@ -88,24 +101,66 @@ export async function savePlatformCookie(
   remember: boolean,
 ) {
   const result = await api.savePlatformCookie(platform, cookie, remember)
+  await persistPlatformRecord(platform, result.record)
   await refreshAuth()
   return result
 }
 
 export async function verifyPlatform(platform: string) {
-  const result = await api.verifyPlatform(platform)
+  const record = platformRecords()[platform]
+  if (!record?.cookie) throw new Error('未找到该平台的登录态')
+  const result = await api.verifyPlatform(platform, record)
+  await persistPlatformRecord(platform, result.record)
   await refreshAuth()
   return result
 }
 
 export async function refreshAllPlatforms() {
-  const result = await api.refreshPlatformAuth()
+  await loadPlatformSessions()
+  const result = await api.refreshPlatformAuth(platformRecords())
+  for (const [platform, record] of Object.entries(result.records || {})) {
+    await persistPlatformRecord(platform, record)
+  }
   applyAuth(result)
   return result
 }
 
 export async function logoutPlatform(platform: string) {
   const result = await api.logoutPlatform(platform)
+  await removePlatformRecord(platform)
   await refreshAuth()
   return result
+}
+
+export async function adoptPlatformRecord(
+  platform: string,
+  record: PlatformSessionRecord | null | undefined,
+): Promise<void> {
+  if (!record?.cookie) {
+    await refreshAuth()
+    return
+  }
+  await persistPlatformRecord(platform, record)
+  await refreshAuth()
+}
+
+export async function loadCookieMap(): Promise<Record<string, string>> {
+  const records = await loadPlatformSessions()
+  const out: Record<string, string> = {}
+  for (const [name, record] of Object.entries(records)) {
+    if (record.cookie && record.status !== 'expired') out[name] = record.cookie
+  }
+  return out
+}
+
+export async function loadNeteaseSession(): Promise<{ cookie: string; uid: string }> {
+  const records = await loadPlatformSessions()
+  const record = records.netease
+  if (!record || !record.cookie || record.status === 'expired') {
+    return { cookie: '', uid: '' }
+  }
+  return {
+    cookie: record.cookie,
+    uid: record.account?.id ? String(record.account.id) : '',
+  }
 }

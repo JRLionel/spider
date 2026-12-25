@@ -3,72 +3,17 @@ import { computed, toRef } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import ResultCard from '../components/ResultCard.vue'
 import EmptyState from '../components/EmptyState.vue'
+import CapabilityStrip from '../components/workspace/CapabilityStrip.vue'
+import PlatformSelector from '../components/workspace/PlatformSelector.vue'
 import { api } from '../api/client'
-import { session } from '../stores/session'
+import { loadCookieMap, session } from '../stores/session'
+import { saveParseResults } from '../storage/history'
 import { settings, type ImgMode } from '../stores/settings'
 import { openDownload } from '../stores/downloadDialog'
 import { toast } from '../stores/toast'
 import { workspaceState } from '../stores/workspace'
 import { extractUrls } from '../utils/format'
-
-type PlatformKey = 'xhs' | 'bilibili' | 'douyin' | 'netease' | 'soda'
-
-interface PlatformOption {
-  key: PlatformKey
-  label: string
-  kind: '视频笔记' | '音乐'
-  mark: string
-  color: string
-  placeholder: string
-}
-
-const platforms: PlatformOption[] = [
-  {
-    key: 'bilibili',
-    label: 'B站',
-    kind: '视频笔记',
-    mark: 'B',
-    color: '#2798cf',
-    placeholder: '粘贴 B站视频链接或 BV 号链接',
-  },
-  {
-    key: 'douyin',
-    label: '抖音',
-    kind: '视频笔记',
-    mark: '抖',
-    color: '#168f8b',
-    placeholder: '粘贴抖音链接或整段分享口令',
-  },
-  {
-    key: 'xhs',
-    label: '小红书',
-    kind: '视频笔记',
-    mark: '小',
-    color: '#e34b58',
-    placeholder: '粘贴小红书链接或整段分享口令',
-  },
-  {
-    key: 'netease',
-    label: '网易云音乐',
-    kind: '音乐',
-    mark: '云',
-    color: '#d84242',
-    placeholder: '粘贴网易云单曲链接或分享口令',
-  },
-  {
-    key: 'soda',
-    label: '汽水音乐',
-    kind: '音乐',
-    mark: '汽',
-    color: '#21a999',
-    placeholder: '粘贴汽水音乐链接或分享口令',
-  },
-]
-
-const platformGroups = [
-  { label: '视频笔记', items: platforms.filter((item) => item.kind === '视频笔记') },
-  { label: '音乐', items: platforms.filter((item) => item.kind === '音乐') },
-]
+import { PLATFORMS, detectPlatform, type PlatformKey } from '../utils/platforms'
 
 const draft = toRef(workspaceState, 'draft')
 const engine = toRef(workspaceState, 'engine')
@@ -89,56 +34,10 @@ const entries = computed(() => {
   return out
 })
 
-function matchesHost(host: string, domain: string): boolean {
-  return host === domain || host.endsWith(`.${domain}`)
-}
-
-function detectPlatform(text: string): PlatformKey | '' {
-  const link = extractUrls(text)[0] || text
-  let host = ''
-  let path = ''
-  try {
-    const parsed = new URL(link)
-    host = parsed.hostname.toLowerCase()
-    path = parsed.pathname.toLowerCase()
-  } catch {
-    return ''
-  }
-  if (
-    matchesHost(host, 'qishui.douyin.com') ||
-    matchesHost(host, 'music.douyin.com') ||
-    matchesHost(host, 'qishui.com')
-  ) {
-    return 'soda'
-  }
-  if (matchesHost(host, 'douyin.com') && path.includes('qishui')) return 'soda'
-  if (
-    matchesHost(host, 'xhslink.com') ||
-    matchesHost(host, 'xhslink.cn') ||
-    matchesHost(host, 'xhsurl.com') ||
-    matchesHost(host, 'xhsurl.cn') ||
-    matchesHost(host, 'xiaohongshu.com') ||
-    matchesHost(host, 'rednote.com')
-  ) {
-    return 'xhs'
-  }
-  if (
-    matchesHost(host, 'b23.tv') ||
-    matchesHost(host, 'bili2233.cn') ||
-    matchesHost(host, 'bili.im') ||
-    matchesHost(host, 'bilibili.com')
-  ) {
-    return 'bilibili'
-  }
-  if (matchesHost(host, '163cn.tv') || matchesHost(host, 'music.163.com')) return 'netease'
-  if (matchesHost(host, 'douyin.com') || matchesHost(host, 'iesdouyin.com')) return 'douyin'
-  return ''
-}
-
-const selectedPlatform = computed(() => platforms.find((item) => item.key === engine.value))
+const selectedPlatform = computed(() => PLATFORMS.find((item) => item.key === engine.value))
 const detectedPlatform = computed(() => {
   const key = detectPlatform(entries.value[0] || draft.value)
-  return platforms.find((item) => item.key === key)
+  return PLATFORMS.find((item) => item.key === key)
 })
 const activePlatform = computed(() => selectedPlatform.value || detectedPlatform.value)
 const platformStatus = computed(() => {
@@ -183,9 +82,15 @@ async function runParse(autoDownload = false): Promise<void> {
       urls: entries.value,
       engine: engine.value || null,
       img_mode: settings.imgMode,
+      cookies: await loadCookieMap(),
     })
     results.value = res.results
     summary.value = res.summary
+    try {
+      await saveParseResults(res.results)
+    } catch {
+      /* 浏览器本地存储失败不影响当前展示 */
+    }
     if (res.summary.ok === 0) {
       toast('解析完成，但没有成功的结果', 'error')
     } else if (autoDownload) {
@@ -213,62 +118,26 @@ function clearDraft(): void {
   <div class="view workspace-view">
     <header class="workspace-head">
       <div>
-        <span class="eyebrow">LOCAL CAPTURE DESK</span>
+        <span class="eyebrow">Thunder Workbench</span>
         <h1 class="page-title">工作台</h1>
-        <p class="page-sub">视频笔记与音乐来源</p>
+        <p class="page-sub">视频与音乐解析，拿回可编辑的文案与原片。</p>
       </div>
       <div class="head-meter" aria-label="服务状态">
         <span class="meter-dot" :class="{ 'is-on': session.connected }"></span>
-        <span>LOCAL</span>
-        <strong>{{ session.connected ? 'READY' : 'OFFLINE' }}</strong>
+        <span>本地服务</span>
+        <strong>{{ session.connected ? '已连接' : '离线' }}</strong>
       </div>
     </header>
 
     <section class="capture-console">
       <div class="console-grid">
-        <div class="source-bay">
-          <div class="bay-head">
-            <div class="step-title"><span>01</span>选择来源</div>
-            <button
-              type="button"
-              class="auto-switch"
-              :class="{ 'is-active': !selectedPlatform }"
-              :aria-pressed="!selectedPlatform"
-              @click="engine = ''"
-            >
-              <span class="auto-light"></span>
-              {{ platformStatus }}
-            </button>
-          </div>
-
-          <div class="platform-groups">
-            <section v-for="group in platformGroups" :key="group.label" class="platform-group">
-              <div class="group-label">{{ group.label }}</div>
-              <div class="channel-row">
-                <button
-                  v-for="item in group.items"
-                  :key="item.key"
-                  type="button"
-                  class="platform-channel"
-                  :class="{
-                    'is-selected': selectedPlatform?.key === item.key,
-                    'is-detected': !selectedPlatform && detectedPlatform?.key === item.key,
-                  }"
-                  :style="{ '--channel': item.color }"
-                  :aria-pressed="selectedPlatform?.key === item.key"
-                  @click="selectPlatform(item.key)"
-                >
-                  <span class="channel-mark">{{ item.mark }}</span>
-                  <span class="channel-copy">
-                    <strong>{{ item.label }}</strong>
-                    <small>{{ item.kind }}</small>
-                  </span>
-                  <span class="channel-light" aria-hidden="true"></span>
-                </button>
-              </div>
-            </section>
-          </div>
-        </div>
+        <PlatformSelector
+          :selected-key="(selectedPlatform?.key as PlatformKey | undefined) || ''"
+          :detected-key="(detectedPlatform?.key as PlatformKey | undefined) || ''"
+          :status="platformStatus"
+          @select="selectPlatform"
+          @auto="engine = ''"
+        />
 
         <div class="link-bay">
           <div class="bay-head">
@@ -320,7 +189,7 @@ function clearDraft(): void {
           </button>
           <button
             type="button"
-            class="btn btn-ghost"
+            class="btn"
             :disabled="parsing || !draft.trim()"
             @click="runParse(true)"
           >
@@ -330,28 +199,7 @@ function clearDraft(): void {
         </div>
       </div>
 
-      <div class="capability-strip">
-        <span class="capability-item">
-          <i :class="{ 'is-on': session.loggedInPlatforms > 0 }"></i>
-          平台登录
-          {{
-            session.loggedInPlatforms
-              ? `${session.loggedInPlatforms} 已登录`
-              : session.savedSessions
-                ? `${session.savedSessions} 已保存`
-                : '未登录'
-          }}
-        </span>
-        <span class="capability-item">
-          <i :class="{ 'is-on': session.asr.enabled }"></i>
-          语音转写 {{ session.asr.enabled ? '可用' : '未启用' }}
-        </span>
-        <span class="capability-item">
-          <i :class="{ 'is-on': session.summary.enabled }"></i>
-          AI 总结 {{ session.summary.enabled ? '可用' : '未启用' }}
-        </span>
-        <RouterLink to="/settings" class="settings-link">管理设置</RouterLink>
-      </div>
+      <CapabilityStrip />
     </section>
 
     <div v-if="error" class="error-box">
@@ -416,6 +264,7 @@ function clearDraft(): void {
         :index="index + 1"
         :style="{ '--i': index }"
         @download="(r) => openDownload([r])"
+        @extract-audio="(r) => openDownload([r], 'audio')"
       />
     </template>
   </div>
@@ -423,7 +272,7 @@ function clearDraft(): void {
 
 <style scoped>
 .workspace-view {
-  padding-top: 30px;
+  padding-top: 40px;
 }
 
 .workspace-head {
@@ -431,18 +280,20 @@ function clearDraft(): void {
   align-items: flex-end;
   justify-content: space-between;
   gap: 24px;
-  margin-bottom: 22px;
+  margin-bottom: 24px;
 }
 
 .workspace-head .page-title {
-  margin-top: 7px;
-  font-size: 28px;
-  font-weight: 800;
-  line-height: 1.18;
+  margin-top: 4px;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
 }
 
 .workspace-head .page-sub {
-  margin-top: 7px;
+  margin-top: 8px;
+  font-size: 15px;
 }
 
 .head-meter {
@@ -450,54 +301,51 @@ function clearDraft(): void {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-  padding: 8px 11px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-m);
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
   background: var(--surface);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  box-shadow: var(--shadow-card);
+  font-size: 13px;
   color: var(--muted);
 }
 
 .head-meter strong {
   color: var(--ink);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .meter-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--ash);
 }
 
 .meter-dot.is-on {
-  background: var(--jade);
+  background: var(--apple-green);
   box-shadow: 0 0 0 3px var(--jade-soft);
 }
 
 .capture-console {
   overflow: hidden;
-  border: 1px solid var(--ink);
-  border-radius: var(--radius-l);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
   background: var(--surface);
-  box-shadow: 8px 8px 0 rgba(21, 32, 28, 0.08);
+  box-shadow: var(--shadow-card);
 }
 
 .console-grid {
   display: grid;
-  grid-template-columns: minmax(340px, 0.92fr) minmax(0, 1.08fr);
+  grid-template-columns: minmax(340px, 0.95fr) minmax(0, 1.05fr);
 }
 
-.source-bay,
 .link-bay {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  padding: 20px 22px;
-}
-
-.source-bay {
-  border-right: 1px solid var(--line-strong);
-  background: var(--surface-2);
+  padding: 24px 28px;
 }
 
 .bay-head {
@@ -506,15 +354,15 @@ function clearDraft(): void {
   justify-content: space-between;
   gap: 12px;
   min-height: 28px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .step-title {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--ink);
 }
 
@@ -523,175 +371,22 @@ function clearDraft(): void {
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 5px;
-  background: var(--ink);
-  color: #f7faf7;
+  border-radius: var(--radius-sm);
+  background: var(--signal-soft);
+  color: var(--signal-deep);
   font-family: var(--font-mono);
-  font-size: 10px;
-}
-
-.auto-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 7px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
   font-size: 11px;
-  cursor: pointer;
-}
-
-.auto-switch:hover,
-.auto-switch.is-active {
-  border-color: var(--line-strong);
-  background: var(--surface);
-  color: var(--ink);
-}
-
-.auto-light {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--signal);
-}
-
-.platform-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
-}
-
-.group-label {
-  margin-bottom: 6px;
-  font-family: var(--font-mono);
-  font-size: 10px;
   font-weight: 600;
-  color: var(--faint);
-}
-
-.channel-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
-}
-
-.platform-channel {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 54px;
-  padding: 8px 9px;
-  overflow: hidden;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-m);
-  background: var(--surface);
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    transform 0.16s var(--ease),
-    border-color 0.16s var(--ease),
-    background 0.16s var(--ease),
-    color 0.16s var(--ease);
-}
-
-.platform-channel:hover {
-  transform: translateY(-1px);
-  border-color: var(--channel);
-}
-
-.platform-channel.is-detected {
-  border-color: var(--channel);
-  box-shadow: inset 0 -2px 0 var(--channel);
-}
-
-.platform-channel.is-selected {
-  border-color: var(--channel);
-  background: var(--ink);
-  color: #f7faf7;
-  box-shadow: inset 4px 0 0 var(--channel), 0 8px 18px -14px var(--ink);
-}
-
-.channel-mark {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  border-radius: 5px;
-  background: var(--paper-deep);
-  color: var(--channel);
-  font-family: var(--font-display);
-  font-size: 14px;
-  font-weight: 800;
-}
-
-.platform-channel.is-selected .channel-mark {
-  background: var(--channel);
-  color: #fff;
-}
-
-.channel-copy {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.25;
-}
-
-.channel-copy strong {
-  overflow: hidden;
-  font-size: 12px;
-  font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.channel-copy small {
-  margin-top: 2px;
-  color: var(--faint);
-  font-size: 9.5px;
-}
-
-.platform-channel.is-selected .channel-copy small {
-  color: #aebbb5;
-}
-
-.channel-light {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-
-.platform-channel.is-detected .channel-light {
-  background: var(--channel);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--channel) 18%, transparent);
-}
-
-.platform-channel.is-selected .channel-light {
-  background: var(--channel);
-}
-
-.link-bay {
-  display: flex;
-  flex-direction: column;
 }
 
 .paste-count,
 .link-ready {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 13px;
 }
 
 .paste-count {
-  color: var(--signal-deep);
+  color: var(--signal);
+  font-weight: 500;
 }
 
 .link-ready {
@@ -702,26 +397,32 @@ function clearDraft(): void {
   display: block;
   flex: 1;
   width: 100%;
-  min-height: 178px;
-  padding: 14px 15px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-m);
-  background:
-    linear-gradient(var(--line-soft) 1px, transparent 1px),
-    var(--surface);
-  background-size: 100% 32px;
+  min-height: 176px;
+  padding: 14px 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--fill-secondary);
   font-family: var(--font-body);
   font-size: 15px;
-  line-height: 2.13;
+  line-height: 1.6;
   resize: vertical;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
 }
 
 .paste-area::placeholder {
   color: var(--faint);
 }
 
+.paste-area:hover {
+  background: var(--fill-primary);
+}
+
 .paste-area:focus {
   outline: none;
+  background: var(--bg-primary);
   border-color: var(--signal);
   box-shadow: 0 0 0 3px var(--signal-glow);
 }
@@ -731,7 +432,7 @@ function clearDraft(): void {
   align-items: center;
   justify-content: space-between;
   min-height: 26px;
-  margin-top: 7px;
+  margin-top: 8px;
 }
 
 .text-action {
@@ -739,60 +440,70 @@ function clearDraft(): void {
   padding: 2px 0;
   border: 0;
   background: transparent;
-  color: var(--muted);
-  font-size: 11.5px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--signal);
+  font-size: 13px;
   cursor: pointer;
 }
 
 .text-action:hover {
   color: var(--signal-deep);
+  text-decoration: underline;
 }
 
 .console-command {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  padding: 13px 22px;
-  border-top: 1px solid var(--line-strong);
-  background: var(--ink);
+  gap: 16px;
+  padding: 16px 28px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
 
 .option-block {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .option-label {
-  color: #aebbb5;
-  font-size: 11.5px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .quality-switch {
   display: inline-flex;
   padding: 2px;
-  border: 1px solid #40504a;
-  border-radius: var(--radius-m);
-  background: var(--nav-surface);
+  border-radius: 10px;
+  background: var(--fill-secondary);
 }
 
 .quality-switch button {
-  padding: 5px 10px;
+  height: 30px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: #aebbb5;
-  font-size: 11.5px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.quality-switch button:hover {
+  color: var(--ink);
 }
 
 .quality-switch button.is-active {
-  background: #f2f7f3;
+  background: var(--segment-active-bg);
   color: var(--ink);
-  font-weight: 700;
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
 }
 
 .command-actions {
@@ -801,51 +512,9 @@ function clearDraft(): void {
   gap: 8px;
 }
 
-.console-command .btn-ghost {
-  border-color: #56665f;
-  color: #f2f7f3;
-}
-
-.console-command .btn-ghost:hover {
-  border-color: #f2f7f3;
-  background: #26342f;
-}
-
-.capability-strip {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  padding: 9px 22px;
-  border-top: 1px solid var(--line);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.capability-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.capability-item i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ash);
-}
-
-.capability-item i.is-on {
-  background: var(--jade);
-  box-shadow: 0 0 0 2px var(--jade-soft);
-}
-
-.settings-link {
-  margin-left: auto;
-  color: var(--signal-deep);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.console-command .btn {
+  height: 40px;
+  padding: 0 20px;
 }
 
 .error-box {
@@ -854,10 +523,10 @@ function clearDraft(): void {
   gap: 12px;
   margin-top: 16px;
   padding: 14px 16px;
-  border: 1px solid rgba(255, 90, 54, 0.35);
-  border-radius: var(--radius-m);
-  background: var(--signal-soft);
-  color: var(--signal-deep);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger-deep);
 }
 
 .error-box svg {
@@ -880,31 +549,30 @@ function clearDraft(): void {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  margin: 28px 0 14px;
-  padding: 11px 15px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-m);
-  background: var(--surface);
+  margin: 32px 0 16px;
+  padding: 0 4px;
 }
 
 .summary-text {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--muted);
 }
 
 .summary-text strong {
-  font-size: 17px;
+  font-size: 18px;
+  font-weight: 600;
   color: var(--ink);
 }
 
 .summary-mark {
   margin-right: 6px;
-  padding: 1px 7px;
-  border-radius: 4px;
-  font-size: 11px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .summary-mark.is-ok {
@@ -918,8 +586,8 @@ function clearDraft(): void {
 }
 
 .summary-mark.is-bad {
-  background: var(--signal-soft);
-  color: var(--signal-deep);
+  background: var(--danger-soft);
+  color: var(--danger-deep);
 }
 
 .loading-list {
@@ -940,7 +608,7 @@ function clearDraft(): void {
   width: 140px;
   height: 102px;
   flex-shrink: 0;
-  border-radius: var(--radius-m);
+  border-radius: 12px;
 }
 
 .loading-lines {
@@ -955,26 +623,11 @@ function clearDraft(): void {
   .console-grid {
     grid-template-columns: 1fr;
   }
-
-  .source-bay {
-    border-right: 0;
-    border-bottom: 1px solid var(--line-strong);
-  }
-
-  .platform-groups {
-    display: grid;
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-    gap: 16px;
-  }
-
-  .channel-row {
-    grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
-  }
 }
 
 @media (max-width: 960px) {
   .workspace-view {
-    padding-top: 18px;
+    padding-top: 20px;
   }
 
   .workspace-head {
@@ -982,7 +635,7 @@ function clearDraft(): void {
   }
 
   .workspace-head .page-title {
-    font-size: 28px;
+    font-size: 30px;
   }
 }
 
@@ -996,23 +649,14 @@ function clearDraft(): void {
     display: none;
   }
 
-  .source-bay,
   .link-bay {
-    padding: 16px;
-  }
-
-  .platform-groups {
-    grid-template-columns: 1fr;
-  }
-
-  .channel-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 20px 16px;
   }
 
   .console-command {
     align-items: stretch;
     flex-direction: column;
-    padding: 13px 16px;
+    padding: 16px;
   }
 
   .option-block {
@@ -1023,25 +667,9 @@ function clearDraft(): void {
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
-
-  .capability-strip {
-    padding: 9px 16px;
-  }
-
-  .settings-link {
-    margin-left: 0;
-  }
 }
 
 @media (max-width: 440px) {
-  .channel-row {
-    grid-template-columns: 1fr;
-  }
-
-  .platform-channel {
-    min-height: 50px;
-  }
-
   .command-actions {
     grid-template-columns: 1fr;
   }

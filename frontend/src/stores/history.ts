@@ -1,6 +1,11 @@
 import { reactive } from 'vue'
-import { api } from '../api/client'
 import type { HistoryDetailResponse, HistoryItem, HistoryStats } from '../api/types'
+import {
+  deleteHistoryItem,
+  deleteHistoryMany,
+  getHistoryItem,
+  listHistory,
+} from '../storage/history'
 
 export type HistoryKind = '' | 'video' | 'audio' | 'note'
 
@@ -36,7 +41,11 @@ function message(e: unknown): string {
 export async function loadHistory(): Promise<void> {
   historyState.loading = true
   try {
-    const data = await api.history({ limit: PAGE, offset: 0, ...historyState.filters })
+    const data = await listHistory({
+      limit: PAGE,
+      offset: 0,
+      ...historyState.filters,
+    })
     historyState.items = data.items
     historyState.total = data.total
     historyState.stats = data.stats
@@ -60,7 +69,7 @@ export async function loadMore(): Promise<void> {
   if (historyState.loadingMore || historyState.items.length >= historyState.total) return
   historyState.loadingMore = true
   try {
-    const data = await api.history({
+    const data = await listHistory({
       limit: PAGE,
       offset: historyState.items.length,
       ...historyState.filters,
@@ -96,7 +105,7 @@ export async function toggleExpand(item: HistoryItem): Promise<void> {
   historyState.detail = null
   historyState.detailLoading = true
   try {
-    historyState.detail = await api.historyItem(item.id)
+    historyState.detail = await getHistoryItem(item.id)
   } catch (e) {
     historyState.error = message(e)
     historyState.expandedId = null
@@ -106,10 +115,21 @@ export async function toggleExpand(item: HistoryItem): Promise<void> {
 }
 
 export async function removeHistory(id: number): Promise<void> {
-  await api.deleteHistory(id)
+  const deleted = await deleteHistoryItem(id)
+  if (!deleted) throw new Error('历史记录不存在')
   if (historyState.expandedId === id) {
     historyState.expandedId = null
     historyState.detail = null
   }
   await loadHistory()
+}
+
+export async function removeHistoryBatch(ids: number[]): Promise<{ deleted: number }> {
+  const deleted = await deleteHistoryMany(ids)
+  if (historyState.expandedId !== null && ids.includes(historyState.expandedId)) {
+    historyState.expandedId = null
+    historyState.detail = null
+  }
+  await loadHistory()
+  return { deleted }
 }

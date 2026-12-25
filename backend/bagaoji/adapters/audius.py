@@ -9,12 +9,11 @@ Audius 的播放授权由平台公开 API 给出，不需要账号、Cookie 或�
 
 from __future__ import annotations
 
-import json
 import urllib.parse
-import urllib.request
 
 from ..access import set_access
 from ..models import MediaResult
+from . import _common
 from .base import Adapter
 
 __all__ = ["AudiusAdapter"]
@@ -27,13 +26,11 @@ UA = (
 
 
 def _get_json(url, timeout=20):
-    req = urllib.request.Request(url, headers={
+    return _common.get_json(url, headers={
         "User-Agent": UA,
         "Accept": "application/json",
         "Referer": "https://audius.co/",
-    })
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8", "replace"))
+    }, timeout=timeout)
 
 
 def resolve_track(url, timeout=20):

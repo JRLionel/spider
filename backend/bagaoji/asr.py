@@ -27,16 +27,14 @@ HTTP 接口用 urllib 就能调，且单次支持 5 分钟 / 2GB 以内的音频
 from __future__ import annotations
 
 import base64
-import json
 import os
 import shutil
 import subprocess
 import tempfile
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
+from . import bailian
 from .config import asr_settings
 
 __all__ = ["ASRError", "MAX_DURATION", "asr_ready", "transcribe_media_result"]
@@ -79,7 +77,8 @@ def asr_ready():
         reason = ("ASR_MODEL=%s 是实时流式模型，HTTP 接口需要非流式模型"
                   % cfg["model"])
     elif not ffmpeg or not ffprobe:
-        reason = "未找到 ffmpeg / ffprobe（macOS 可执行 brew install ffmpeg）"
+        reason = ("未找到 ffmpeg / ffprobe（macOS: brew install ffmpeg；"
+                  "Windows: winget install Gyan.FFmpeg；Linux: 用系统包管理器安装）")
     return {
         "enabled": not reason,
         "model": cfg["model"],
@@ -106,15 +105,20 @@ def _run(cmd, timeout):
     return p
 
 
-def _ffmpeg_cmd(ffmpeg, source, dest, referer=None, remote=False):
+def _ffmpeg_cmd(ffmpeg, source, dest, referer=None, remote=False, copy=False):
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error"]
     if remote:
         headers = "User-Agent: %s\r\n" % UA
         if referer:
             headers += "Referer: %s\r\n" % referer
         cmd += ["-headers", headers]
-    cmd += ["-i", source, "-vn", "-ac", "1", "-ar", "16000",
-            "-b:a", "48k", "-f", "mp3", dest]
+    cmd += ["-i", source, "-vn"]
+    if copy:
+        # 只提取原始音轨，不重采样、不转码
+        cmd += ["-c:a", "copy"]
+    else:
+        cmd += ["-ac", "1", "-ar", "16000", "-b:a", "48k", "-f", "mp3"]
+    cmd += [dest]
     return cmd
 
 
@@ -163,35 +167,49 @@ def _has_audio(source, referer=None, remote=False, timeout=60):
         return None
 
 
-def extract_audio(source, dest, referer=None, timeout=300):
-    """把视频里的音轨转成 16kHz 单声道 MP3。"""
+def _extract(source, dest, referer=None, timeout=300, copy=False, purpose="转写"):
+    """从视频里取出音轨；``copy=True`` 时只做流复制（不转码）。"""
     ffmpeg = _tool("ffmpeg")
     if not ffmpeg:
-        raise ASRError("未找到 ffmpeg，请先安装（macOS 可执行 brew install ffmpeg）")
+        raise ASRError("未找到 ffmpeg，请先安装 ffmpeg（macOS: brew install ffmpeg；"
+                       "Windows: winget install Gyan.FFmpeg；Linux: 系统包管理器）")
     remote = urllib.parse.urlparse(source).scheme in ("http", "https")
+    no_audio = "这个视频没有可用的音轨，无法%s" % purpose
     try:
-        _run(_ffmpeg_cmd(ffmpeg, source, dest, referer, remote), timeout)
+        _run(_ffmpeg_cmd(ffmpeg, source, dest, referer, remote, copy), timeout)
     except ASRError:
         if not remote:
             if _has_audio(source) is False:
-                raise ASRError("这个视频没有可用的音轨，无法转写")
+                raise ASRError(no_audio)
             raise
         # 部分 CDN 不支持 ffmpeg 远程读取；先确认有音轨，避免白下载整片
         if _has_audio(source, referer=referer, remote=True) is False:
-            raise ASRError("这个视频没有可用的音轨，无法转写")
+            raise ASRError(no_audio)
         local = _download(source, dest + ".source", referer=referer,
                           timeout=timeout)
         try:
-            _run(_ffmpeg_cmd(ffmpeg, local, dest), timeout)
+            _run(_ffmpeg_cmd(ffmpeg, local, dest, copy=copy), timeout)
         except ASRError:
             if _has_audio(local) is False:
-                raise ASRError("这个视频没有可用的音轨，无法转写")
+                raise ASRError(no_audio)
             raise
         finally:
             _remove(local)
     if not os.path.isfile(dest) or os.path.getsize(dest) == 0:
-        raise ASRError("这个视频没有可用的音轨，无法转写")
+        raise ASRError(no_audio)
     return dest
+
+
+def extract_audio(source, dest, referer=None, timeout=300):
+    """把视频里的音轨转成 16kHz 单声道 MP3（供语音转写使用）。"""
+    return _extract(source, dest, referer=referer, timeout=timeout,
+                    copy=False, purpose="转写")
+
+
+def extract_audio_track(source, dest, referer=None, timeout=300):
+    """只提取原始音轨到本地，不重采样、不转码（供媒体下载复用）。"""
+    return _extract(source, dest, referer=referer, timeout=timeout,
+                    copy=True, purpose="提取音频")
 
 
 def probe_duration(source, timeout=60):
@@ -211,50 +229,16 @@ def probe_duration(source, timeout=60):
 # ---------------------------------------------------------------- ASR
 
 def _explain_http(code, body, model):
-    detail = ""
-    try:
-        data = json.loads(body)
-        detail = data.get("message") or data.get("code") or ""
-    except (ValueError, TypeError):
-        detail = (body or "").strip()[:200]
-    if code == 401:
-        return "百炼 API Key 无效或已过期，请检查 backend/.env 的 DASHSCOPE_API_KEY"
-    if code == 403:
-        return "百炼拒绝了本次请求（余额不足或未开通该模型）：%s" % (detail or "403")
-    if code == 429:
-        return "调用频率超限，请稍后再试"
     if code == 400:
         # 网关对无法识别的输入（如纯音乐/静音）或不支持的模型常返回空 JSON（{}）
+        detail = bailian.error_detail(body)
         return ("ASR 请求失败（HTTP 400）：%s；请确认 ASR_MODEL=%s 可用，"
                 "且音频中有可识别的语音"
                 % (detail or "网关未返回错误详情", model))
-    hint = ""
-    if model and model.lower().endswith("-streaming"):
-        hint = "；另外 ASR_MODEL 请使用非流式模型"
-    return "ASR 请求失败（HTTP %s）：%s%s" % (code, detail or "未知错误", hint)
-
-
-def _post_json(url, payload, api_key, model, timeout=180):
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers={
-        "Authorization": "Bearer %s" % api_key,
-        "Content-Type": "application/json",
-        "X-DashScope-SSE": "disable",
-    })
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8", "replace"))
-    except urllib.error.HTTPError as e:
-        raise ASRError(_explain_http(e.code, e.read().decode("utf-8", "replace"), model))
-    except urllib.error.URLError as e:
-        raise ASRError("无法连接百炼服务：%s" % (e.reason,))
-    except (TimeoutError, OSError) as e:
-        raise ASRError("请求百炼服务超时或网络异常：%s" % (e,))
-
-
-def _retryable(message):
-    return any(k in message for k in ("超时", "网络异常", "无法连接",
-                                      "HTTP 5", "频率超限", "HTTP 429"))
+    message = bailian.explain_http(code, body, service="ASR ")
+    if code not in (401, 403, 429) and model and model.lower().endswith("-streaming"):
+        message += "；另外 ASR_MODEL 请使用非流式模型"
+    return message
 
 
 def transcribe_audio(path, retries=1):
@@ -280,11 +264,16 @@ def transcribe_audio(path, retries=1):
     resp, last = None, None
     for attempt in range(max(1, retries + 1)):
         try:
-            resp = _post_json(cfg["endpoint"], payload, cfg["api_key"], cfg["model"])
+            resp = bailian.post_json(
+                cfg["endpoint"], payload, cfg["api_key"], ASRError,
+                extra_headers={"X-DashScope-SSE": "disable"},
+                timeout=180,
+                explain=lambda code, body: _explain_http(code, body, cfg["model"]),
+            )
             break
         except ASRError as e:
             last = e
-            if attempt >= retries or not _retryable(e.message):
+            if attempt >= retries or not bailian.retryable(e.message):
                 raise
             time.sleep(1.5)
     if resp is None:

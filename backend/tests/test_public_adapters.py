@@ -3,7 +3,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-from bagaoji import history
 from bagaoji.adapters.audius import AudiusAdapter
 from bagaoji.adapters.douyin import DouyinAdapter, aweme_id_of
 from bagaoji.engine import pick_adapter
@@ -228,48 +227,6 @@ class AudiusAdapterTests(unittest.TestCase):
         self.assertIsNone(res.audio_url)
         self.assertEqual(res.extra["access"]["mode"], "metadata_only")
         self.assertTrue(res.extra["access"]["membership_required"])
-
-
-class HistoryAudioTests(unittest.TestCase):
-    def test_history_filters_and_counts_audio_separately(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            old_path, old_initialized = history.DB_PATH, set(history._INITIALIZED)
-            try:
-                history.DB_PATH = os.path.join(tmp, "history.db")
-                history._INITIALIZED.clear()
-                audio = MediaResult(
-                    input_url="https://audius.co/blopin/ambient-snow",
-                    ok=True,
-                    platform="audius",
-                    platform_label="Audius",
-                    kind="audio",
-                    title="Ambient Snow",
-                    item_id="mWB22",
-                    audio_url="https://cdn.example/audius-track",
-                )
-                note = MediaResult(
-                    input_url="https://www.douyin.com/note/7123456789012345679",
-                    ok=True,
-                    platform="douyin",
-                    platform_label="Douyin",
-                    kind="note",
-                    title="Demo photos",
-                    item_id="7123456789012345679",
-                )
-                history.save_results([audio, note])
-                stats = history.list_items()["stats"]
-                self.assertEqual(stats["audio"], 1)
-                self.assertEqual(stats["note"], 1)
-                audio_rows = history.list_items(kind="audio")
-                note_rows = history.list_items(kind="note")
-                self.assertEqual(audio_rows["total"], 1)
-                self.assertEqual(audio_rows["items"][0]["kind"], "audio")
-                self.assertEqual(note_rows["total"], 1)
-                self.assertEqual(note_rows["items"][0]["kind"], "note")
-            finally:
-                history.DB_PATH = old_path
-                history._INITIALIZED.clear()
-                history._INITIALIZED.update(old_initialized)
 
 
 if __name__ == "__main__":

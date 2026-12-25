@@ -1,67 +1,197 @@
+/* Apple HIG 设计令牌 · 浅色默认 + 跟随系统深色模式 */
+
 :root {
-  --paper: #e7ede8;
-  --paper-deep: #d9e3dd;
-  --paper-soft: #f1f5f1;
-  --surface: #f9fbf8;
-  --surface-2: #f0f4ef;
+  color-scheme: light dark;
 
-  --ink: #15201c;
-  --ink-soft: #2b3934;
-  --muted: #61706a;
-  --faint: #8b9993;
+  /* ---------- Apple 系统色（浅色） ---------- */
+  --apple-blue: #007aff;
+  --apple-blue-hover: #0069d9;
+  --apple-green: #34c759;
+  --apple-indigo: #5856d6;
+  --apple-orange: #ff9500;
+  --apple-pink: #ff2d55;
+  --apple-purple: #af52de;
+  --apple-red: #ff3b30;
+  --apple-teal: #5ac8fa;
+  --apple-yellow: #ffcc00;
 
-  --line: #ced9d3;
-  --line-strong: #afbeb7;
-  --line-soft: rgba(73, 96, 87, 0.11);
+  /* ---------- 背景层级 ---------- */
+  --bg-primary: #ffffff;
+  --bg-secondary: #f2f2f7;
+  --bg-tertiary: #ffffff;
+  --bg-grouped: #f2f2f7;
 
-  --signal: #ff5a36;
-  --signal-deep: #cf4020;
-  --signal-soft: #ffe3d9;
-  --signal-glow: rgba(255, 90, 54, 0.16);
+  /* ---------- 文字层级 ---------- */
+  --label-primary: #1d1d1f;
+  --label-secondary: rgba(60, 60, 67, 0.6);
+  --label-tertiary: rgba(60, 60, 67, 0.42);
+  --label-quaternary: rgba(60, 60, 67, 0.18);
 
-  /* 保留旧变量名，让历史、设置和弹窗沿用同一套新色板 */
+  /* ---------- 填充色（输入框 / 次级按钮 / 轨道） ---------- */
+  --fill-primary: rgba(120, 120, 128, 0.2);
+  --fill-secondary: rgba(120, 120, 128, 0.12);
+  --fill-tertiary: rgba(118, 118, 128, 0.08);
+  --segment-active-bg: #ffffff;
+
+  /* ---------- 分隔线 ---------- */
+  --separator: rgba(60, 60, 67, 0.16);
+  --separator-opaque: #c6c6c8;
+
+  /* ---------- 材质与毛玻璃 ---------- */
+  --nav-bg: rgba(255, 255, 255, 0.72);
+  --tab-bg: rgba(255, 255, 255, 0.78);
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-edge: rgba(0, 0, 0, 0.08);
+  --glass-glint: rgba(255, 255, 255, 0.7);
+  --glass-blur: 20px;
+  --glass-saturate: 180%;
+
+  /* ---------- 阴影 ---------- */
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-float: 0 20px 40px rgba(0, 0, 0, 0.15);
+  --shadow-glass: 0 1px 3px rgba(0, 0, 0, 0.08), 0 20px 40px rgba(0, 0, 0, 0.15);
+
+  /* ---------- 间距（4pt 栅格） ---------- */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 20px;
+  --space-2xl: 24px;
+  --space-3xl: 32px;
+  --space-4xl: 44px;
+
+  /* ---------- 圆角 ---------- */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-full: 9999px;
+
+  /* ---------- 字体 ---------- */
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", Arial, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Monaco, "Courier New", monospace;
+
+  /* ---------- 动效 ---------- */
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-out: cubic-bezier(0, 0, 0.58, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast: 150ms;
+  --dur-mid: 300ms;
+  --dur-page: 350ms;
+
+  /* ---------- 旧变量别名（兼容现有组件） ---------- */
+  --paper: var(--bg-grouped);
+  --paper-deep: var(--fill-secondary);
+  --paper-soft: var(--bg-primary);
+  --surface: var(--bg-primary);
+  --surface-2: var(--fill-tertiary);
+
+  --ink: var(--label-primary);
+  --ink-soft: rgba(60, 60, 67, 0.82);
+  --muted: var(--label-secondary);
+  --faint: var(--label-tertiary);
+
+  --line: var(--separator);
+  --line-strong: var(--separator-opaque);
+  --line-soft: rgba(60, 60, 67, 0.08);
+
+  --signal: var(--apple-blue);
+  --signal-deep: #0062cc;
+  --signal-soft: rgba(0, 122, 255, 0.12);
+  --signal-glow: rgba(0, 122, 255, 0.24);
+
   --seal: var(--signal);
   --seal-deep: var(--signal-deep);
   --seal-soft: var(--signal-soft);
   --seal-glow: var(--signal-glow);
 
-  --jade: #178d78;
-  --jade-soft: #d9f0e9;
+  --danger: var(--apple-red);
+  --danger-deep: #d70015;
+  --danger-soft: rgba(255, 59, 48, 0.12);
+  --danger-glow: rgba(255, 59, 48, 0.2);
 
-  --amber: #aa7618;
-  --amber-soft: #f7ebcc;
+  --jade: #248a3d;
+  --jade-soft: rgba(52, 199, 89, 0.14);
 
-  --ash: #74827c;
-  --ash-soft: #e3eae6;
+  --amber: #b25000;
+  --amber-soft: rgba(255, 149, 0, 0.14);
 
-  --nav-bg: #15201c;
-  --nav-surface: #1d2b26;
-  --nav-ink: #f2f7f3;
-  --nav-muted: #a6b4ae;
+  --ash: #8e8e93;
+  --ash-soft: rgba(142, 142, 147, 0.16);
 
-  --radius-s: 4px;
-  --radius-m: 6px;
-  --radius-l: 8px;
-  --radius-xl: 12px;
-
-  --shadow-card: 0 1px 0 rgba(21, 32, 28, 0.04), 0 16px 34px -28px rgba(21, 32, 28, 0.42);
-  --shadow-float: 0 28px 70px -32px rgba(21, 32, 28, 0.48);
-
-  --glass-bg: rgba(249, 251, 248, 0.9);
-  --glass-bg-strong: rgba(249, 251, 248, 0.96);
-  --glass-edge: rgba(73, 96, 87, 0.18);
-  --glass-glint: rgba(255, 255, 255, 0.78);
-  --glass-blur: 16px;
-  --glass-saturate: 1.15;
-  --shadow-glass: inset 0 1px 0 var(--glass-glint), 0 18px 40px -30px rgba(21, 32, 28, 0.46);
+  --nav-surface: rgba(120, 120, 128, 0.16);
+  --nav-ink: var(--label-primary);
+  --nav-muted: var(--label-secondary);
 
   --tabbar-h: 62px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
 
-  --font-display: "DIN Alternate", "Avenir Next Condensed", "PingFang SC", "Hiragino Sans GB", sans-serif;
-  --font-body: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --apple-blue: #0a84ff;
+    --apple-blue-hover: #2a95ff;
+    --apple-green: #30d158;
+    --apple-indigo: #5e5ce6;
+    --apple-orange: #ff9f0a;
+    --apple-pink: #ff375f;
+    --apple-purple: #bf5af2;
+    --apple-red: #ff453a;
+    --apple-teal: #64d2ff;
+    --apple-yellow: #ffd60a;
 
-  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --ease-spring: cubic-bezier(0.34, 1.3, 0.5, 1);
+    --bg-primary: #1c1c1e;
+    --bg-secondary: #000000;
+    --bg-tertiary: #2c2c2e;
+    --bg-grouped: #000000;
+
+    --label-primary: #ffffff;
+    --label-secondary: rgba(235, 235, 245, 0.6);
+    --label-tertiary: rgba(235, 235, 245, 0.42);
+    --label-quaternary: rgba(235, 235, 245, 0.18);
+
+    --fill-primary: rgba(120, 120, 128, 0.36);
+    --fill-secondary: rgba(120, 120, 128, 0.24);
+    --fill-tertiary: rgba(120, 120, 128, 0.16);
+    --segment-active-bg: #636366;
+
+    --separator: rgba(84, 84, 88, 0.6);
+    --separator-opaque: #38383a;
+
+    --nav-bg: rgba(28, 28, 30, 0.72);
+    --tab-bg: rgba(28, 28, 30, 0.78);
+    --glass-bg: rgba(28, 28, 30, 0.72);
+    --glass-bg-strong: rgba(28, 28, 30, 0.88);
+    --glass-edge: rgba(255, 255, 255, 0.08);
+    --glass-glint: rgba(255, 255, 255, 0.12);
+
+    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-float: 0 20px 40px rgba(0, 0, 0, 0.5);
+    --shadow-glass: 0 1px 3px rgba(0, 0, 0, 0.4), 0 20px 40px rgba(0, 0, 0, 0.5);
+
+    --ink-soft: rgba(235, 235, 245, 0.82);
+    --line-soft: rgba(255, 255, 255, 0.06);
+
+    --signal-deep: #409cff;
+    --signal-soft: rgba(10, 132, 255, 0.2);
+    --signal-glow: rgba(10, 132, 255, 0.32);
+
+    --danger-deep: #ff6961;
+    --danger-soft: rgba(255, 69, 58, 0.18);
+    --danger-glow: rgba(255, 69, 58, 0.28);
+
+    --jade: #30d158;
+    --jade-soft: rgba(48, 209, 88, 0.18);
+
+    --amber: #ff9f0a;
+    --amber-soft: rgba(255, 159, 10, 0.18);
+
+    --ash: #98989d;
+    --ash-soft: rgba(152, 152, 157, 0.22);
+  }
 }

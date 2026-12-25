@@ -1,10 +1,11 @@
 import argparse
+import os
 import tempfile
 import unittest
 from unittest import mock
 
 from bagaoji import cli, downloader
-from bagaoji.models import MediaResult
+from bagaoji.models import MediaResult, VideoStream
 
 
 def preview_result():
@@ -24,6 +25,25 @@ def preview_result():
                 "message": "Public preview only",
             }
         },
+    )
+
+
+def video_result():
+    return MediaResult(
+        input_url="https://www.bilibili.com/video/BV1test",
+        ok=True,
+        platform="bilibili",
+        platform_label="B站",
+        kind="video",
+        title="测试视频",
+        author="作者",
+        video_streams=[VideoStream(
+            url="https://cdn.example/v.mp4",
+            width=1920,
+            height=1080,
+            backups=["https://backup.example/v.mp4"],
+        )],
+        extra={"access": {"mode": "full"}},
     )
 
 
@@ -63,6 +83,52 @@ class AudioOutputTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertIn("试听片段", calls[0][1])
             self.assertEqual(saved[0]["access_mode"], "preview")
+
+
+class VideoAudioExtractTests(unittest.TestCase):
+    def test_only_audio_extracts_track_from_video_stream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            extract_calls = []
+
+            def fake_extract(source, dest, **kwargs):
+                extract_calls.append((source, dest, kwargs))
+                with open(dest, "wb") as f:
+                    f.write(b"aac-data")
+                return dest
+
+            with mock.patch("bagaoji.downloader.download_file") as dl, \
+                    mock.patch("bagaoji.downloader.extract_audio_track",
+                               side_effect=fake_extract):
+                saved = downloader.download_media(
+                    video_result(), tmp, timeout=10, verbose=False, only="audio"
+                )
+
+            dl.assert_not_called()
+            self.assertEqual([f["kind"] for f in saved], ["audio"])
+            self.assertEqual(extract_calls[0][0], "https://cdn.example/v.mp4")
+            self.assertEqual(
+                extract_calls[0][1],
+                os.path.join(tmp, "测试视频 - 作者_音频.m4a"),
+            )
+            self.assertEqual(saved[0]["url"], "https://cdn.example/v.mp4")
+            self.assertTrue(os.path.isfile(saved[0]["path"]))
+
+    def test_all_mode_does_not_extract_audio_for_video(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def fake_download(url, dest, **kwargs):
+                with open(dest, "wb") as f:
+                    f.write(b"video-data")
+                return True, 10, None, dest
+
+            with mock.patch("bagaoji.downloader.download_file",
+                            side_effect=fake_download), \
+                    mock.patch("bagaoji.downloader.extract_audio_track") as extract:
+                saved = downloader.download_media(
+                    video_result(), tmp, timeout=10, verbose=False
+                )
+
+            extract.assert_not_called()
+            self.assertEqual([f["kind"] for f in saved], ["video"])
 
 
 if __name__ == "__main__":

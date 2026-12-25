@@ -2,19 +2,29 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
-import { api } from '../api/client'
 import { downloadDialog, closeDownload } from '../stores/downloadDialog'
+import { startLocalDownload } from '../stores/localDownload'
 import { settings, type OnlyMode } from '../stores/settings'
-import { trackTask, upsertTask } from '../stores/tasks'
 import { toast } from '../stores/toast'
 import { accessOf, mediaBaseName } from '../utils/format'
+import {
+  ensureWritePermission,
+  loadSavedDirectory,
+  pickDirectory,
+  saveDirectory,
+  supportsDirectoryPicker,
+  type DirHandle,
+} from '../utils/fsAccess'
 
 const router = useRouter()
 const submitting = ref(false)
 const error = ref('')
+const dirSupported = ref(supportsDirectoryPicker())
+const dirHandle = ref<DirHandle | null>(null)
+const dirName = ref('')
+const picking = ref(false)
 
 const form = reactive({
-  outDir: settings.outDir,
   only: settings.only,
   workers: settings.workers,
   timeout: settings.timeout,
@@ -32,14 +42,43 @@ watch(
   () => downloadDialog.open,
   (open) => {
     if (!open) return
-    form.outDir = settings.outDir
-    form.only = settings.only
+    form.only = downloadDialog.presetOnly || settings.only
     form.workers = settings.workers
     form.timeout = settings.timeout
     form.allVideos = settings.allVideos
     error.value = ''
+    void (async () => {
+      if (!dirSupported.value) {
+        dirHandle.value = null
+        dirName.value = ''
+        return
+      }
+      if (dirHandle.value) return
+      const saved = await loadSavedDirectory()
+      if (saved) {
+        dirHandle.value = saved
+        dirName.value = saved.name
+      }
+    })()
   },
 )
+
+async function chooseFolder(): Promise<void> {
+  if (!dirSupported.value) return
+  picking.value = true
+  error.value = ''
+  try {
+    const picked = await pickDirectory()
+    if (!picked) return
+    dirHandle.value = picked
+    dirName.value = picked.name
+    await saveDirectory(picked)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    picking.value = false
+  }
+}
 
 const counts = computed(() => {
   let video = 0
@@ -48,7 +87,8 @@ const counts = computed(() => {
   for (const r of downloadDialog.results) {
     const total = r.video_streams?.length || 0
     video += form.allVideos ? Math.min(total, 4) : Math.min(total, 1)
-    audio += r.audio_url ? 1 : 0
+    if (r.audio_url) audio += 1
+    else if (form.only === 'audio' && total > 0) audio += 1
     image += r.image_details?.length || 0
   }
   return { video, audio, image }
@@ -70,9 +110,13 @@ const dialogTitle = computed(() => {
   return `保存 ${resultCount.value} 条结果的媒体`
 })
 
-function audioExtension(url?: string | null): string {
+function audioExtension(result: (typeof downloadDialog.results)[number]): string {
+  if (result.extra?.audio_from_video || (!result.audio_url && result.video_streams?.length)) {
+    const ext = result.extra?.audio_ext
+    return typeof ext === 'string' && ext ? ext : '.m4a'
+  }
   try {
-    const path = new URL(url || '').pathname.toLowerCase()
+    const path = new URL(result.audio_url || '').pathname.toLowerCase()
     for (const ext of ['.flac', '.m4a', '.aac', '.ogg', '.wav', '.mp3']) {
       if (path.endsWith(ext)) return ext
     }
@@ -90,7 +134,9 @@ function plannedNames(result: (typeof downloadDialog.results)[number]): string[]
   }
   if (form.only !== 'video' && form.only !== 'image' && result.audio_url) {
     const suffix = accessOf(result)?.mode === 'preview' ? '试听片段' : '音频'
-    names.push(`${base}_${suffix}${audioExtension(result.audio_url)}`)
+    names.push(`${base}_${suffix}${audioExtension(result)}`)
+  } else if (form.only === 'audio' && !result.audio_url && result.video_streams?.length) {
+    names.push(`${base}_音频${audioExtension(result)}`)
   }
   if (form.only !== 'video' && form.only !== 'audio' && result.image_details?.length) {
     names.push(`${base}_图01.jpg 等 ${result.image_details.length} 张`)
@@ -108,37 +154,46 @@ onMounted(() => document.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 async function submit(): Promise<void> {
-  const outDir = form.outDir.trim()
-  if (!outDir) {
-    error.value = '请填写保存目录'
-    return
-  }
   if (!planned.value) {
     error.value = '按当前筛选，没有可下载的媒体'
     return
+  }
+  if (dirSupported.value) {
+    if (!dirHandle.value) {
+      error.value = '请先选择要保存到的文件夹'
+      return
+    }
+    const granted = await ensureWritePermission(dirHandle.value)
+    if (!granted) {
+      error.value = '没有写入所选文件夹的权限，请重新选择文件夹'
+      return
+    }
   }
   submitting.value = true
   error.value = ''
   const count = resultCount.value
   try {
-    settings.outDir = outDir
     settings.only = form.only
     settings.workers = form.workers
     settings.timeout = form.timeout
     settings.allVideos = form.allVideos
 
-    const res = await api.download({
-      results: downloadDialog.results,
-      out_dir: outDir,
-      only: form.only === 'all' ? null : form.only,
-      workers: Number(form.workers) || 4,
-      all_videos: form.allVideos,
-      timeout: Number(form.timeout) || 120,
-    })
-    upsertTask(res.task)
-    trackTask(res.task_id)
+    await startLocalDownload(
+      downloadDialog.results,
+      {
+        only: form.only,
+        workers: Number(form.workers) || 4,
+        allVideos: form.allVideos,
+        timeout: Number(form.timeout) || 120,
+      },
+      dirSupported.value ? dirHandle.value : null,
+    )
     closeDownload()
-    toast(`已创建下载任务：${count} 条结果，共 ${planned.value} 个文件`)
+    toast(
+      dirSupported.value && dirHandle.value
+        ? `已开始下载：${count} 条结果，共 ${planned.value} 个文件 → ${dirHandle.value.name}`
+        : `已开始下载：${count} 条结果，共 ${planned.value} 个文件 → 浏览器下载目录`,
+    )
     void router.push('/tasks')
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
@@ -193,15 +248,30 @@ async function submit(): Promise<void> {
                 共 {{ resultCount }} 条结果，下载完成后可在任务页逐条查看。
               </p>
 
-              <label class="field">
-                <span class="field-label">保存目录（运行服务的电脑上的路径，支持 ~）</span>
-                <input
-                  v-model="form.outDir"
-                  class="input mono"
-                  spellcheck="false"
-                  placeholder="~/Desktop/扒稿"
-                />
-              </label>
+              <div class="field">
+                <span class="field-label">保存到当前电脑的文件夹</span>
+                <div class="dir-picker">
+                  <button
+                    type="button"
+                    class="btn"
+                    :disabled="picking || !dirSupported"
+                    @click="chooseFolder"
+                  >
+                    <AppIcon name="folder" :size="15" />
+                    {{ dirName ? '更换文件夹' : '选择文件夹' }}
+                  </button>
+                  <span class="dir-name mono ellipsis" :title="dirName">
+                    {{ dirName || (dirSupported ? '尚未选择' : '浏览器默认下载目录') }}
+                  </span>
+                </div>
+                <p v-if="!dirSupported" class="dir-hint">
+                  当前浏览器或页面环境不支持选择文件夹（需 Chrome / Edge 且通过 HTTPS 访问），
+                  将下载到浏览器默认的「下载」目录。
+                </p>
+                <p v-else class="dir-hint">
+                  点击后会弹出你电脑的系统文件夹选择框，文件直接写入所选目录，不占用服务器磁盘。
+                </p>
+              </div>
 
               <div class="form-grid">
                 <label class="field">
@@ -282,9 +352,9 @@ async function submit(): Promise<void> {
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(33, 28, 21, 0.4);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background: rgba(0, 0, 0, 0.4);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
 }
 
 .dialog {
@@ -294,7 +364,9 @@ async function submit(): Promise<void> {
   overflow: auto;
   border-radius: var(--radius-xl);
   background: var(--glass-bg-strong);
-  box-shadow: var(--shadow-glass), var(--shadow-float);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  box-shadow: var(--shadow-float);
 }
 
 .grabber {
@@ -398,6 +470,34 @@ async function submit(): Promise<void> {
   font-size: 12.5px;
 }
 
+.dir-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dir-picker .btn {
+  flex-shrink: 0;
+}
+
+.dir-name {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+
+.dir-hint {
+  margin: 0;
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
@@ -410,8 +510,8 @@ async function submit(): Promise<void> {
   gap: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-m);
-  background: var(--seal-soft);
-  color: var(--seal-deep);
+  background: var(--danger-soft);
+  color: var(--danger-deep);
   font-size: 12.5px;
 }
 
@@ -426,8 +526,8 @@ async function submit(): Promise<void> {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 24px;
-  border-top: 1px dashed var(--line);
-  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  background: transparent;
   font-size: 12px;
 }
 

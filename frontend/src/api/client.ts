@@ -4,12 +4,12 @@ import type {
   BrowserLoginPoll,
   BrowserLoginStart,
   Health,
-  HistoryDetailResponse,
-  HistoryListResponse,
   MediaResult,
+  NeteaseLikedResponse,
   ParseResponse,
   PlatformAuthInfo,
   PlatformAuthResponse,
+  PlatformSessionRecord,
   QrLoginPoll,
   QrLoginStart,
   SummaryResponse,
@@ -26,10 +26,12 @@ export class ApiError extends Error {
   }
 }
 
+export const API_BASE = import.meta.env.BASE_URL.replace(/\/$/, '')
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
-    res = await fetch(path, {
+    res = await fetch(API_BASE + path, {
       ...init,
       headers: {
         'Content-Type': 'application/json',
@@ -82,6 +84,7 @@ export const api = {
     engine?: string | null
     img_mode?: string
     cookie?: string | null
+    cookies?: Record<string, string>
   }) =>
     request<ParseResponse>('/api/parse', {
       method: 'POST',
@@ -108,27 +111,6 @@ export const api = {
       body: JSON.stringify({ result }),
     }),
 
-  history: (params: {
-    limit?: number
-    offset?: number
-    keyword?: string
-    platform?: string
-    kind?: string
-  }) => {
-    const query = new URLSearchParams()
-    for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined && value !== null && String(value) !== '') {
-        query.set(key, String(value))
-      }
-    }
-    return request<HistoryListResponse>(`/api/history?${query.toString()}`)
-  },
-
-  historyItem: (id: number) => request<HistoryDetailResponse>(`/api/history/${id}`),
-
-  deleteHistory: (id: number) =>
-    request<{ ok: boolean }>(`/api/history/${id}`, { method: 'DELETE' }),
-
   tasks: () => request<{ tasks: TaskSnapshot[] }>('/api/tasks'),
 
   task: (id: string) => request<TaskSnapshot>(`/api/tasks/${id}`),
@@ -139,13 +121,20 @@ export const api = {
   adapters: () =>
     request<{ adapters: AdapterInfo[]; user_adapter_dir: string }>('/api/adapters'),
 
-  platformAuth: () => request<PlatformAuthResponse>('/api/platform-auth'),
+  platformAuth: (records: Record<string, PlatformSessionRecord>) =>
+    request<PlatformAuthResponse>('/api/platform-auth', {
+      method: 'POST',
+      body: JSON.stringify({ records }),
+    }),
 
   savePlatformCookie: (platform: string, cookie: string, remember: boolean) =>
-    request<{ ok: boolean; platform: PlatformAuthInfo }>('/api/platform-auth/cookie', {
-      method: 'POST',
-      body: JSON.stringify({ platform, cookie, remember }),
-    }),
+    request<{ ok: boolean; platform: PlatformAuthInfo; record: PlatformSessionRecord }>(
+      '/api/platform-auth/cookie',
+      {
+        method: 'POST',
+        body: JSON.stringify({ platform, cookie, remember }),
+      },
+    ),
 
   startQrLogin: (platform: string, remember: boolean) =>
     request<QrLoginStart>(
@@ -181,16 +170,34 @@ export const api = {
       { method: 'DELETE' },
     ),
 
-  verifyPlatform: (platform: string) =>
-    request<{ ok: boolean; platform: PlatformAuthInfo }>(
-      `/api/platform-auth/${encodeURIComponent(platform)}/verify`,
-      { method: 'POST', body: '{}' },
+  sendBrowserInput: (
+    platform: string,
+    sessionId: string,
+    event: Record<string, unknown>,
+  ) =>
+    request<{ ok: boolean }>(
+      `/api/platform-auth/${encodeURIComponent(platform)}/browser/${encodeURIComponent(sessionId)}/input`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ event }),
+      },
     ),
 
-  refreshPlatformAuth: () =>
-    request<{ ok: boolean } & PlatformAuthResponse>('/api/platform-auth/refresh', {
+  browserFramesUrl: (platform: string, sessionId: string) =>
+    `${API_BASE}/api/platform-auth/${encodeURIComponent(platform)}/browser/${encodeURIComponent(sessionId)}/frames`,
+
+  verifyPlatform: (platform: string, record: PlatformSessionRecord) =>
+    request<{ ok: boolean; platform: PlatformAuthInfo; record: PlatformSessionRecord }>(
+      `/api/platform-auth/${encodeURIComponent(platform)}/verify`,
+      { method: 'POST', body: JSON.stringify({ record }) },
+    ),
+
+  refreshPlatformAuth: (records: Record<string, PlatformSessionRecord>) =>
+    request<
+      { ok: boolean; records: Record<string, PlatformSessionRecord> } & PlatformAuthResponse
+    >('/api/platform-auth/refresh', {
       method: 'POST',
-      body: '{}',
+      body: JSON.stringify({ records }),
     }),
 
   logoutPlatform: (platform: string) =>
@@ -198,4 +205,15 @@ export const api = {
       `/api/platform-auth/${encodeURIComponent(platform)}/logout`,
       { method: 'POST', body: '{}' },
     ),
+
+  neteaseLiked: (body: {
+    offset?: number
+    limit?: number
+    keyword?: string
+    cookie?: string
+  }) =>
+    request<NeteaseLikedResponse>('/api/netease/liked', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 }

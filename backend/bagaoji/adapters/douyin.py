@@ -25,6 +25,8 @@ import urllib.request
 
 from ..access import set_access
 from ..models import ImageItem, MediaResult, VideoStream
+from ..textsource import mark_asr_required
+from . import _common
 from .base import Adapter
 
 __all__ = ["DouyinAdapter"]
@@ -52,36 +54,16 @@ _PATH_ID_RE = re.compile(
 # ---------------------------------------------------------------- 基础
 
 def host_of(url):
-    return (urllib.parse.urlparse(url or "").hostname or "").lower()
+    return _common.host_of(url)
 
 
 def is_short_url(url):
-    h = host_of(url)
-    return any(h == d or h.endswith("." + d) for d in SHORT_HOSTS)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_NO_REDIRECT = urllib.request.build_opener(_NoRedirect)
+    return _common.is_host(url, SHORT_HOSTS)
 
 
 def expand_short(url, timeout=20, hops=5):
     """只读 302 Location 展开短链，不拉最终视频页。"""
-    current = url
-    for _ in range(hops):
-        req = urllib.request.Request(current, headers={"User-Agent": UA_DESKTOP})
-        try:
-            with _NO_REDIRECT.open(req, timeout=timeout) as r:
-                return r.geturl() or current
-        except urllib.error.HTTPError as e:
-            loc = e.headers.get("Location")
-            if not loc:
-                raise
-            current = urllib.parse.urljoin(current, loc)
-    return current
+    return _common.expand_short(url, UA_DESKTOP, timeout=timeout, hops=hops)
 
 
 def aweme_id_of(url):
@@ -464,5 +446,5 @@ class DouyinAdapter(Adapter):
         else:
             res.ok = True
             if res.kind == "video":
-                res.extra["asr_required"] = True
+                mark_asr_required(res)
         return res

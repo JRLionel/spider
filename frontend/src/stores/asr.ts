@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
-import { api } from '../api/client'
+import { api, API_BASE } from '../api/client'
 import type { AsrStage, AsrStatus, AsrTask, MediaResult } from '../api/types'
+import { updateHistoryPayload } from '../storage/history'
 
 export interface AsrEntry {
   status: 'idle' | AsrStatus
@@ -55,8 +56,18 @@ function applyTask(res: MediaResult, task: AsrTask): void {
   entry.error = task.error || ''
   if (task.model) entry.model = task.model
   if (task.transcript) {
+    const changed = res.transcript !== task.transcript
     entry.transcript = task.transcript
     res.transcript = task.transcript
+    const extra: Record<string, unknown> = { ...(res.extra || {}), text_source: 'asr' }
+    delete extra.asr_required
+    res.extra = extra
+    if (changed) {
+      void updateHistoryPayload(res, {
+        transcript: task.transcript,
+        extra,
+      }).catch(() => undefined)
+    }
   }
 }
 
@@ -100,7 +111,7 @@ function track(id: string): void {
   if (streams.has(id) || pollers.has(id)) return
   void refresh(id)
 
-  const es = new EventSource(`/api/transcribe/${id}/events`)
+  const es = new EventSource(`${API_BASE}/api/transcribe/${id}/events`)
   streams.set(id, es)
   for (const name of EVENT_TYPES) {
     es.addEventListener(name, () => scheduleRefresh(id))

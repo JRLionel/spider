@@ -94,6 +94,51 @@ export function accessLabel(access?: AccessInfo | null): string {
   return '完整可用'
 }
 
+export type TextSource = '' | 'desc' | 'subtitle' | 'lyric' | 'asr'
+
+const TEXT_SOURCE_LABELS: Record<string, string> = {
+  desc: '正文',
+  subtitle: '字幕',
+  lyric: '歌词',
+  asr: '语音转写',
+}
+
+const LRC_TIME_RE = /\[\d{1,2}:\d{1,2}(?:[.:]\d{1,3})?\]/g
+const LRC_META_RE = /^\[(?:ar|ti|al|by|offset|length|re|ve):.*\]$/i
+
+export function lyricOf(res: MediaResult): string {
+  const raw = res.extra?.lyric
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+export function lrcToText(lyric?: string | null): string {
+  return (lyric || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !LRC_META_RE.test(line))
+    .map((line) => line.replace(LRC_TIME_RE, '').trim())
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function textSourceOf(res: MediaResult): TextSource {
+  const raw = res.extra?.text_source
+  if (typeof raw === 'string' && raw in TEXT_SOURCE_LABELS) return raw as TextSource
+  if (!res.transcript && lyricOf(res)) return 'lyric'
+  return ''
+}
+
+export function textSourceLabel(res: MediaResult): string {
+  return TEXT_SOURCE_LABELS[textSourceOf(res)] || ''
+}
+
+/** 可用于总结的原文：口播文案/字幕 > 简介 > 歌词。 */
+export function contentText(res: MediaResult): string {
+  return ((res.transcript || '').trim()
+    || (res.desc || '').trim()
+    || lrcToText(lyricOf(res)))
+}
+
 export function streamLabel(codec?: string | null, w?: number | null, h?: number | null, quality?: string | null): string {
   const parts: string[] = []
   if (codec) parts.push(String(codec))
@@ -196,9 +241,16 @@ export function toMarkdown(res: MediaResult): string {
 
   if (res.audio_url) {
     lines.push('')
-    lines.push(access?.mode === 'preview' ? '## 试听片段（有时效，勿缓存）' : '## 音频直链（有时效，勿缓存）')
-    lines.push('')
-    lines.push(res.audio_url)
+    if (res.extra?.audio_from_video) {
+      const label = access?.mode === 'preview' ? '试听片段' : '音频'
+      lines.push(`## ${label}（从视频提取，下载时落盘）`)
+      lines.push('')
+      lines.push('音频在下载时由视频提取，只做流复制，不转码。')
+    } else {
+      lines.push(access?.mode === 'preview' ? '## 试听片段（有时效，勿缓存）' : '## 音频直链（有时效，勿缓存）')
+      lines.push('')
+      lines.push(res.audio_url)
+    }
   }
 
   if (res.image_details?.length) {

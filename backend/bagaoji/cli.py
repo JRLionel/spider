@@ -26,6 +26,7 @@ from .asr import ASRError, transcribe_media_result
 from .downloader import human, pick_url
 from .engine import available_adapters, describe, parse
 from .models import MediaResult
+from .textsource import label_of, set_transcript, text_source
 
 __all__ = ["main", "build_parser", "to_markdown"]
 
@@ -81,7 +82,9 @@ def to_markdown(res: MediaResult, downloads=None) -> str:
         L.append("")
 
     if res.transcript:
-        L.append("## 文案（%d 字）" % len(res.transcript))
+        source = label_of(text_source(res))
+        suffix = " · %s" % source if source else ""
+        L.append("## 文案（%d 字%s）" % (len(res.transcript), suffix))
         L.append("")
         L.append(res.transcript)
 
@@ -109,10 +112,16 @@ def to_markdown(res: MediaResult, downloads=None) -> str:
 
     if res.audio_url:
         L.append("")
-        label = "试听片段" if access.get("mode") == "preview" else "音频直链"
-        L.append("## %s（有时效，勿缓存）" % label)
-        L.append("")
-        L.append(res.audio_url)
+        if (res.extra or {}).get("audio_from_video"):
+            label = "试听片段" if access.get("mode") == "preview" else "音频"
+            L.append("## %s（从视频提取，下载时落盘）" % label)
+            L.append("")
+            L.append("音频在下载时由视频提取，只做流复制，不转码。")
+        else:
+            label = "试听片段" if access.get("mode") == "preview" else "音频直链"
+            L.append("## %s（有时效，勿缓存）" % label)
+            L.append("")
+            L.append(res.audio_url)
 
     if downloads:
         L.append("")
@@ -138,7 +147,7 @@ def safe_name(s, limit=60):
 def build_parser():
     p = argparse.ArgumentParser(
         prog="bagaoji",
-        description="扒稿机 —— 视频转文案，链接转原片。核心零依赖，语音转写可选。",
+        description="Thunder —— 视频转文案，链接转原片。核心零依赖，语音转写可选。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="示例：\n"
                "  python3 -m bagaoji \"https://xhslink.cn/o/xxxx\"\n"
@@ -217,8 +226,10 @@ def _emit(res, args, downloads=None):
 
     if args.mode in ("text", "both"):
         if res.transcript:
+            source = label_of(text_source(res))
+            suffix = " · %s" % source if source else ""
             L.append("")
-            L.append("—— 文案（%d 字）——" % len(res.transcript))
+            L.append("—— 文案（%d 字%s）——" % (len(res.transcript), suffix))
             L.append(res.transcript)
         elif res.kind == "video":
             L.append("")
@@ -253,9 +264,14 @@ def _emit(res, args, downloads=None):
             L.append("封面：%s" % res.cover)
         if res.audio_url:
             L.append("")
-            label = "试听片段" if access.get("mode") == "preview" else "音频直链"
-            L.append("—— %s（有时效勿缓存）——" % label)
-            L.append(res.audio_url)
+            if (res.extra or {}).get("audio_from_video"):
+                label = "试听片段（从视频提取）" if access.get("mode") == "preview" else "音频（从视频提取，下载时落盘）"
+                L.append("—— %s ——" % label)
+                L.append("下载时从视频中提取原始音轨，只做流复制，不转码。")
+            else:
+                label = "试听片段" if access.get("mode") == "preview" else "音频直链"
+                L.append("—— %s（有时效勿缓存）——" % label)
+                L.append(res.audio_url)
 
     if downloads:
         okd = [d for d in downloads if d.get("path")]
@@ -335,7 +351,7 @@ def main(argv=None):
                     res, progress=(lambda ev: print("   %s" % ev.get("message"),
                                                     file=sys.stderr)
                                    if verbose and ev.get("message") else None))
-                res.transcript = outcome.get("text")
+                set_transcript(res, outcome.get("text"), "asr")
                 if verbose:
                     print("  ✅ 转写完成（%d 字）" % len(res.transcript or ""),
                           file=sys.stderr)

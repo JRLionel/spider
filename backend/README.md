@@ -1,4 +1,4 @@
-# 扒稿机 bagaoji
+# Thunder bagaoji
 
 > 视频转文案，链接转原片。**核心解析与下载零依赖、零费用；语音转写与文案总结可选接入阿里云百炼。**
 
@@ -7,7 +7,7 @@
 - **① 可编辑的口播文案**
 - **② 原片本身** —— 视频 / 音频 / 图文原图 / 封面
 
-这是做自媒体时最高频的重复劳动。扒稿机把它变成一条命令。
+这是做自媒体时最高频的重复劳动。Thunder把它变成一条命令。
 
 ```bash
 python3 -m bagaoji "https://xhslink.cn/o/xxxxxxxx" --download --out ~/Desktop/扒稿
@@ -33,7 +33,7 @@ python3 -m bagaoji "https://xhslink.cn/o/xxxxxxxx" --download --out ~/Desktop/�
 常见做法是调云端语音转写 API（按分钟计费，还要申请 Key、管额度），
 或用在线解析站（要注册、要登录、一天限几条）。
 
-扒稿机换了条路：**把公开页面与公开接口当作可编程入口**，所有能力收敛到本地一条命令，
+Thunder换了条路：**把公开页面与公开接口当作可编程入口**，所有能力收敛到本地一条命令，
 不引入外部服务的账号与费用。
 
 ---
@@ -120,7 +120,7 @@ python3 -m bagaoji.server --no-browser   # 另一个终端
 
 - 服务只监听 `127.0.0.1`，不对外网开放；任务在服务进程内执行，关闭页面不会中断下载。
 - 下载任务通过 SSE 推送进度，断开后自动退化为 900ms 轮询。
-- 平台会话默认保存到 `~/.bagaoji/sessions.json`（权限 600），也可仅保存在本次服务进程内。
+- 平台登录会话、解析历史与下载记录全部由前端保存在浏览器本地（IndexedDB），后端不落盘任何用户数据；请求时由前端把所需 Cookie 随请求体传给后端。
 
 ### 作为库使用
 
@@ -189,8 +189,10 @@ cat urls.txt | python3 -m bagaoji --download
 ## 登录态：需要登录的来源
 
 本地工作台优先在「设置 → 平台账号」管理登录态：B站、抖音、小红书和网易云音乐
-点击「网页登录」后，会在独立的本机官方网页窗口完成登录并自动保存会话（当前支持 macOS）。
-B站另支持扫码；各平台都保留手动导入 Cookie。登录状态按平台隔离保存。
+在 macOS 或装有 Edge / Chrome 的 Windows 上可直接点击「网页登录」，在独立临时窗口完成
+官方登录并自动保存会话；远程 Linux 服务器部署会使用无头 Chromium（`/opt/bagaoji-chrome`）
+把登录窗口以内嵌画布形式推到浏览器里交互（点击/输入经 `browser/.../input` 与 `.../frames` 转发）。
+各平台也都保留扫码登录（B站、网易云音乐）或按指引手动导入 Cookie。登录状态按平台隔离保存在浏览器本地。
 
 CLI 使用 Cookie 的四种方式（优先级从高到低）：
 
@@ -210,7 +212,7 @@ echo '{"_default": "a=1; b=2", "mysource": "该来源专用 Cookie"}' > ~/.bagao
 ```
 
 完整优先级：`--cookie` → `--cookie-file` → `BAGAOJI_COOKIE_<适配器名>` →
-`BAGAOJI_COOKIE` → `~/.bagaoji/sessions.json` → `~/.bagaoji/cookies.json` →
+`BAGAOJI_COOKIE` → `~/.bagaoji/sessions.json`（仅命令行兼容读取） → `~/.bagaoji/cookies.json` →
 `~/.bagaoji/cookies.txt`。`--auth` 只显示字符数与 Cookie 名，**不回显凭据内容**。
 
 三条提醒：
@@ -304,9 +306,8 @@ python3 -m unittest discover -s tests -v
 
 | 路径 | 作用 |
 |---|---|
-| `~/.bagaoji/history.db` | 解析历史与下载记录（SQLite）；可用 `BAGAOJI_HISTORY_DB` 改路径 |
-| `~/.bagaoji/sessions.json` | 按平台保存的登录会话与验证状态；权限 600 |
-| `~/.bagaoji/cookies.json` / `cookies.txt` | 你主动写入的登录态；权限 600 |
+| 浏览器 IndexedDB（库名 `bagaoji`） | 解析历史、下载记录与平台登录会话；仅保存在当前浏览器，清空站点数据或更换浏览器后会丢失 |
+| `~/.bagaoji/cookies.json` / `cookies.txt` | 命令行工具主动写入的登录态；权限 600 |
 | `~/.bagaoji/adapters/*.py` | 私有适配器，启动时自动加载 |
 | `frontend/dist/` | 前端构建产物，由本地服务同源托管 |
 
@@ -360,4 +361,4 @@ python3 -m unittest discover -s tests -v
 
 ---
 
-<p align="center"><sub>别人扒你，不如你扒别人。 —— 扒稿机</sub></p>
+<p align="center"><sub>别人扒你，不如你扒别人。 —— Thunder</sub></p>

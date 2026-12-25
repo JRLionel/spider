@@ -36,22 +36,23 @@ import { toastState, dismiss } from '../stores/toast'
 .toast {
   pointer-events: auto;
   max-width: 380px;
-  padding: 11px 16px;
-  border: 1px solid rgba(255, 249, 242, 0.14);
-  border-left: 3px solid var(--jade);
-  border-radius: 12px;
-  background: rgba(33, 28, 21, 0.8);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  backdrop-filter: blur(16px) saturate(1.4);
-  color: var(--paper);
-  font-size: 13.5px;
+  padding: 12px 18px;
+  border: 1px solid var(--glass-edge);
+  border-left: 3px solid var(--apple-green);
+  border-radius: var(--radius-md);
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
   text-align: left;
-  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-float);
   cursor: pointer;
 }
 
 .toast.is-error {
-  border-left-color: #e0603f;
+  border-left-color: var(--apple-red);
 }
 
 .toast-enter-active {

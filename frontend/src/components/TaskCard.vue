@@ -29,6 +29,8 @@ const heading = computed(() => {
 
 const percent = computed(() => Math.max(0, Math.min(100, Math.round(props.task.percent || 0))))
 
+const isLocal = computed(() => Boolean((props.task.options as Record<string, unknown>)?.local))
+
 const mediaDir = computed(() => {
   const dir = props.task.options?.media_dir || props.task.options?.out_dir
   return typeof dir === 'string' ? dir : ''
@@ -59,6 +61,7 @@ async function copy(value: string, message: string): Promise<void> {
       <div class="grow">
         <div class="row wrap task-meta">
           <span class="pill" :class="statusMeta.tone">{{ statusMeta.label }}</span>
+          <span v-if="isLocal" class="pill pill-line">本机</span>
           <span class="mono faint">{{ fmtDateTime(task.created_at) }}</span>
           <span v-if="durationText" class="mono faint">用时 {{ durationText }}</span>
         </div>
@@ -218,8 +221,8 @@ async function copy(value: string, message: string): Promise<void> {
 }
 
 .task-error {
-  background: var(--seal-soft);
-  color: var(--seal-deep);
+  background: var(--danger-soft);
+  color: var(--danger-deep);
 }
 
 .task-note {
@@ -253,7 +256,7 @@ async function copy(value: string, message: string): Promise<void> {
 }
 
 .file-row + .file-row {
-  border-top: 1px solid rgba(120, 100, 70, 0.08);
+  border-top: 1px solid var(--line);
 }
 
 .file-dot {
@@ -293,7 +296,7 @@ async function copy(value: string, message: string): Promise<void> {
 }
 
 .file-error {
-  color: var(--seal);
+  color: var(--danger-deep);
 }
 
 .task-idle {
@@ -307,7 +310,7 @@ async function copy(value: string, message: string): Promise<void> {
   gap: 8px;
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--line);
   color: var(--faint);
   font-size: 11px;
 }

@@ -30,6 +30,8 @@ import urllib.request
 
 from ..access import set_access
 from ..models import MediaResult, VideoStream
+from ..textsource import mark_asr_required, set_transcript
+from . import _common
 from .base import Adapter
 
 __all__ = ["BilibiliAdapter"]
@@ -40,6 +42,7 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_6) AppleWebKit/537.36 "
 SHORT_HOSTS = ("b23.tv", "bili2233.cn", "bili.im")
 VIEW_API = "https://api.bilibili.com/x/web-interface/view"
 PLAY_API = "https://api.bilibili.com/x/player/playurl"
+PLAYER_API = "https://api.bilibili.com/x/player/v2"
 SPI_API = "https://api.bilibili.com/x/frontend/finger/spi"
 
 _BVID_RE = re.compile(r"(BV[0-9A-Za-z]{10})")
@@ -54,23 +57,11 @@ _RISK_CODES = (-352, -412, -509)
 # ---------------------------------------------------------------- 基础
 
 def host_of(url):
-    return (urllib.parse.urlparse(url or "").hostname or "").lower()
-
-
-def _match_host(host, domains):
-    return any(host == d or host.endswith("." + d) for d in domains)
+    return _common.host_of(url)
 
 
 def is_short_url(url):
-    return _match_host(host_of(url), SHORT_HOSTS)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_NO_REDIRECT = urllib.request.build_opener(_NoRedirect)
+    return _common.is_host(url, SHORT_HOSTS)
 
 
 def expand_short(url, timeout=25, hops=5):
@@ -79,18 +70,7 @@ def expand_short(url, timeout=25, hops=5):
     必须用 GET：bili2233.cn 对 HEAD 直接返回 -404。
     只读 `Location`、不拉最终页面，省一次大页面请求。
     """
-    current = url
-    for _ in range(hops):
-        req = urllib.request.Request(current, headers={"User-Agent": UA})
-        try:
-            with _NO_REDIRECT.open(req, timeout=timeout) as r:
-                return r.geturl() or current
-        except urllib.error.HTTPError as e:
-            loc = e.headers.get("Location")
-            if not loc:
-                raise
-            current = urllib.parse.urljoin(current, loc)
-    return current
+    return _common.expand_short(url, UA, timeout=timeout, hops=hops)
 
 
 def video_id_of(url):
@@ -201,6 +181,79 @@ def _stats(stat):
     return out
 
 
+# ---------------------------------------------------------------- 字幕
+
+def _pick_subtitle(rows):
+    """优先中文字幕（含 AI 中文字幕），否则取第一条可用字幕。"""
+    usable = [s for s in (rows or [])
+              if isinstance(s, dict) and s.get("subtitle_url")]
+    if not usable:
+        return None
+
+    def rank(item):
+        lan = (item.get("lan") or "").lower()
+        doc = item.get("lan_doc") or ""
+        return 0 if (lan.startswith("zh") or lan.startswith("ai-zh")
+                     or "中文" in doc) else 1
+
+    return sorted(usable, key=rank)[0]
+
+
+def _fetch_subtitle_json(url, timeout=20):
+    if url.startswith("//"):
+        url = "https:" + url
+    return _common.get_json(url, headers={
+        "User-Agent": UA,
+        "Referer": "https://www.bilibili.com/",
+    }, timeout=timeout)
+
+
+def subtitle_text_of(rows, timeout=20):
+    """从字幕列表里挑一条并取回正文，返回 `(文本, 语言标签)`。"""
+    chosen = _pick_subtitle(rows)
+    if not chosen:
+        return None, None
+    try:
+        payload = _fetch_subtitle_json(chosen.get("subtitle_url") or "",
+                                       timeout=timeout)
+    except Exception:
+        return None, None
+    lines = []
+    for row in payload.get("body") or []:
+        if not isinstance(row, dict):
+            continue
+        text = (row.get("content") or "").strip()
+        if text:
+            lines.append(text)
+    if not lines:
+        return None, None
+    return "\n".join(lines), chosen.get("lan_doc") or chosen.get("lan") or "字幕"
+
+
+def fetch_subtitle(bvid, aid, cid, timeout=20, cookie=None):
+    """取该分 P 的字幕正文；没有字幕或匿名不可用时返回 `(None, None)`。
+
+    B站 AI 字幕通常需要登录态，匿名只能拿到公开 CC 字幕。取不到时不报错，
+    交给上层降级到 ASR。
+    """
+    if not cid:
+        return None, None
+    query = {"cid": str(cid)}
+    if bvid:
+        query["bvid"] = bvid
+    else:
+        query["aid"] = str(aid)
+    try:
+        data = api(PLAYER_API + "?" + urllib.parse.urlencode(query),
+                   timeout=timeout, cookie=cookie)
+    except Exception:
+        return None, None
+    if data.get("code") != 0:
+        return None, None
+    subtitle = ((data.get("data") or {}).get("subtitle") or {})
+    return subtitle_text_of(subtitle.get("subtitles"), timeout=timeout)
+
+
 # ---------------------------------------------------------------- 适配器
 
 class BilibiliAdapter(Adapter):
@@ -284,6 +337,19 @@ class BilibiliAdapter(Adapter):
                        "duration": p.get("duration")} for p in pages],
             "qn": qn,
         }
+        # 5) 字幕优先：有字幕就直接当文案，不再提示/触发 ASR
+        first_cid = None
+        if pages and isinstance(pages[0], dict):
+            first_cid = pages[0].get("cid")
+        first_cid = first_cid or data.get("cid")
+        sub_text, sub_lang = fetch_subtitle(
+            bvid or data.get("bvid"), aid or data.get("aid"), first_cid,
+            timeout=timeout, cookie=cookie,
+        )
+        if sub_text:
+            set_transcript(res, sub_text, "subtitle")
+            res.extra["subtitle_lang"] = sub_lang
+
         if not streams:
             res.error = ("元信息已取到，但没能拿到播放直链"
                          "（可能是充电专属/付费视频，或被风控拦截）。")
@@ -292,7 +358,8 @@ class BilibiliAdapter(Adapter):
                 message="仅取到公开元信息，未能取得可匿名播放的直链。",
             )
         else:
-            res.extra["asr_required"] = True
+            if not res.transcript:
+                mark_asr_required(res)
             set_access(
                 res, "full",
                 message="公开视频，免登录即可播放；匿名画质由平台档位决定。",

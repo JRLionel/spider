@@ -4,11 +4,12 @@ import SideNav from './components/SideNav.vue'
 import ToastHost from './components/ToastHost.vue'
 import DownloadDialog from './components/DownloadDialog.vue'
 import { session, refreshSession } from './stores/session'
+import { prefetchNeteaseLiked } from './stores/neteaseLiked'
 
 let timer = 0
 
 onMounted(() => {
-  void refreshSession()
+  void refreshSession().then(() => prefetchNeteaseLiked())
   timer = window.setInterval(() => void refreshSession(), 30000)
 })
 
@@ -42,13 +43,13 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 18px 46px 0;
+  margin: 20px 48px 0;
   padding: 10px 16px;
-  border: 1px solid rgba(184, 64, 42, 0.28);
-  border-radius: var(--radius-m);
-  background: var(--seal-soft);
-  color: var(--seal-deep);
-  font-size: 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger-deep);
+  font-size: 14px;
 }
 
 .offline strong {

@@ -1,4 +1,4 @@
-# 扒稿机 · 本地工作台（前端）
+# Thunder · 本地工作台（前端）
 
 bagaoji 的 Web 界面：Vue 3 + TypeScript + Vite，手写 CSS，无 UI 组件库。
 后端 API 由 `backend/bagaoji/server.py` 提供，默认 `127.0.0.1:8765`。

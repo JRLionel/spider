@@ -69,10 +69,14 @@ class Adapter:
         适配器**不要**自己从环境变量或文件里读凭据 —— 统一走这里，
         这样凭据来源可审计、可脱敏，也不会散落在各个适配器里。
 
-        优先级：`parse(..., cookie=...)` 显式传入 > 环境变量 > `~/.bagaoji/cookies.*`
+        优先级：`parse(..., cookie=...)` 显式传入 > `cookies` 映射（Web 端
+        由浏览器传入） > 环境变量 > `~/.bagaoji/cookies.*`（命令行兼容）。
         """
         if opts.get("cookie"):
             return opts["cookie"]
+        if opts.get("cookies") is not None:
+            from ..auth import normalize
+            return normalize((opts.get("cookies") or {}).get(self.name))
         from ..auth import resolve
         c, _ = resolve(self.name)
         return c
@@ -81,6 +85,8 @@ class Adapter:
         """Cookie 的**来源说明**（不含内容），用于排错与错误提示。"""
         if opts.get("cookie"):
             return "--cookie"
+        if opts.get("cookies") is not None:
+            return "浏览器登录态"
         from ..auth import resolve
         _, src = resolve(self.name)
         return src or "未找到"

@@ -1,26 +1,27 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import HistoryRow from '../components/HistoryRow.vue'
 import EmptyState from '../components/EmptyState.vue'
+import { api } from '../api/client'
 import type { HistoryItem } from '../api/types'
+import { loadCookieMap } from '../stores/session'
+import { getHistoryItem, saveParseResults } from '../storage/history'
 import {
   historyState,
   loadHistory,
   loadMore,
   removeHistory,
+  removeHistoryBatch,
   setFilter,
   toggleExpand,
   type HistoryKind,
 } from '../stores/history'
 import { openDownload } from '../stores/downloadDialog'
 import { toast } from '../stores/toast'
-import { workspaceState } from '../stores/workspace'
-
-const router = useRouter()
 
 const keyword = ref(historyState.filters.keyword)
+const reparseBusyId = ref<number | null>(null)
 let keywordTimer = 0
 
 watch(keyword, (value) => {
@@ -34,6 +35,63 @@ watch(keyword, (value) => {
 })
 
 const stats = computed(() => historyState.stats)
+
+const selecting = ref(false)
+const selectedIds = ref<number[]>([])
+const selectedCount = computed(() => selectedIds.value.length)
+const allSelected = computed(
+  () =>
+    historyState.items.length > 0 &&
+    historyState.items.every((item) => selectedIds.value.includes(item.id)),
+)
+
+watch(
+  () => historyState.items,
+  (items) => {
+    if (!selectedIds.value.length) return
+    const alive = new Set(items.map((item) => item.id))
+    selectedIds.value = selectedIds.value.filter((id) => alive.has(id))
+  },
+)
+
+function toggleSelecting(): void {
+  selecting.value = !selecting.value
+  selectedIds.value = []
+}
+
+function isSelected(id: number): boolean {
+  return selectedIds.value.includes(id)
+}
+
+function toggleSelect(item: HistoryItem): void {
+  if (isSelected(item.id)) {
+    selectedIds.value = selectedIds.value.filter((id) => id !== item.id)
+  } else {
+    selectedIds.value = [...selectedIds.value, item.id]
+  }
+}
+
+function toggleSelectAll(): void {
+  if (allSelected.value) {
+    selectedIds.value = []
+  } else {
+    selectedIds.value = historyState.items.map((item) => item.id)
+  }
+}
+
+async function onRemoveSelected(): Promise<void> {
+  const ids = [...selectedIds.value]
+  if (!ids.length) return
+  if (!window.confirm(`删除选中的 ${ids.length} 条解析记录？`)) return
+  try {
+    const result = await removeHistoryBatch(ids)
+    selectedIds.value = []
+    selecting.value = false
+    toast(`已删除 ${result.deleted} 条记录`)
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 'error')
+  }
+}
 const filtersActive = computed(() =>
   Boolean(
     historyState.filters.keyword || historyState.filters.platform || historyState.filters.kind,
@@ -80,10 +138,34 @@ function onDownload(item: HistoryItem): void {
   openDownload([item.payload])
 }
 
-function onReparse(item: HistoryItem): void {
-  workspaceState.draft = item.input_url
-  toast('链接已带到工作台')
-  void router.push('/')
+function onExtractAudio(item: HistoryItem): void {
+  openDownload([item.payload], 'audio')
+}
+
+async function onReparse(item: HistoryItem): Promise<void> {
+  if (reparseBusyId.value !== null) return
+  reparseBusyId.value = item.id
+  try {
+    const data = await api.parse({
+      urls: [item.input_url],
+      cookies: await loadCookieMap(),
+    })
+    const result = data.results[0]
+    if (!result?.ok) {
+      toast(result?.error || '重新解析失败', 'error')
+      return
+    }
+    await saveParseResults(data.results)
+    await loadHistory()
+    if (historyState.expandedId === item.id) {
+      historyState.detail = await getHistoryItem(item.id)
+    }
+    toast('重新解析完成，结果已刷新')
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 'error')
+  } finally {
+    reparseBusyId.value = null
+  }
 }
 
 async function onRemove(item: HistoryItem): Promise<void> {
@@ -105,9 +187,19 @@ onMounted(() => void loadHistory())
       <div>
         <span class="eyebrow">解析 · 归档 · 复用</span>
         <h1 class="page-title">解析历史</h1>
-        <p class="page-sub">每次解析自动存档，重启服务也不会丢；点开一条可以查看结果、再次下载。</p>
+        <p class="page-sub">每次解析自动保存在当前浏览器（IndexedDB），清空站点数据或更换浏览器后会丢失；点开一条可以查看结果、再次下载。</p>
       </div>
       <div class="page-head-actions">
+        <button
+          type="button"
+          class="btn"
+          :class="{ 'btn-primary': selecting }"
+          :disabled="!selecting && (historyState.loading || !historyState.items.length)"
+          @click="toggleSelecting"
+        >
+          <AppIcon name="check" :size="16" />
+          {{ selecting ? '取消批量' : '批量管理' }}
+        </button>
         <button
           type="button"
           class="btn"
@@ -206,6 +298,32 @@ onMounted(() => void loadHistory())
       </div>
     </div>
 
+    <div v-if="selecting" class="bulk-bar">
+      <label class="bulk-check">
+        <input type="checkbox" :checked="allSelected" @change="toggleSelectAll" />
+        <span>全选本页（已选 {{ selectedCount }} / {{ historyState.items.length }} 条）</span>
+      </label>
+      <div class="bulk-actions">
+        <button
+          type="button"
+          class="btn btn-sm"
+          :disabled="!selectedCount"
+          @click="selectedIds = []"
+        >
+          清空选择
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm bulk-delete"
+          :disabled="!selectedCount"
+          @click="onRemoveSelected"
+        >
+          <AppIcon name="trash" :size="14" />
+          删除所选（{{ selectedCount }}）
+        </button>
+      </div>
+    </div>
+
     <div v-if="historyState.error" class="banner">
       <AppIcon name="alert" :size="16" />
       <span>{{ historyState.error }}</span>
@@ -231,11 +349,16 @@ onMounted(() => void loadHistory())
         :expanded="historyState.expandedId === item.id"
         :detail="historyState.expandedId === item.id ? historyState.detail : null"
         :detail-loading="historyState.detailLoading"
+        :selectable="selecting"
+        :selected="isSelected(item.id)"
+        :reparse-busy="reparseBusyId === item.id"
         :style="{ '--i': idx }"
         @toggle="onToggle"
         @download="onDownload"
+        @extract-audio="onExtractAudio"
         @reparse="onReparse"
         @remove="onRemove"
+        @select="toggleSelect"
       />
 
       <div v-if="historyState.items.length < historyState.total" class="more-row">
@@ -265,7 +388,7 @@ onMounted(() => void loadHistory())
     <EmptyState
       v-else-if="historyState.loaded"
       title="还没有解析历史"
-      text="回到工作台解析一条链接，结果会自动存到这里；重启服务也不会丢。"
+      text="回到工作台解析一条链接，结果会自动存到当前浏览器；清空站点数据或更换浏览器后会丢失。"
       icon="clock"
     >
       <RouterLink to="/" class="btn btn-sm btn-primary">
@@ -364,7 +487,7 @@ onMounted(() => void loadHistory())
 .segmented button.is-active {
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 1px 3px rgba(33, 28, 21, 0.1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
 }
 
 .input-sm {
@@ -381,16 +504,61 @@ onMounted(() => void loadHistory())
   font-size: 12.5px;
 }
 
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.bulk-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.bulk-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--seal);
+  cursor: pointer;
+}
+
+.bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bulk-delete {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #fff;
+}
+
+.bulk-delete:hover:not(:disabled) {
+  background: var(--danger-deep);
+}
+
 .banner {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-bottom: 16px;
   padding: 10px 14px;
-  border: 1px solid rgba(184, 64, 42, 0.28);
+  border: 1px solid rgba(255, 59, 48, 0.2);
   border-radius: var(--radius-m);
-  background: var(--seal-soft);
-  color: var(--seal-deep);
+  background: var(--danger-soft);
+  color: var(--danger-deep);
   font-size: 13px;
 }
 

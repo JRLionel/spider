@@ -1,6 +1,8 @@
 import { reactive } from 'vue'
 import { api } from '../api/client'
 import type { MediaResult } from '../api/types'
+import { updateHistoryPayload } from '../storage/history'
+import { contentText } from '../utils/format'
 
 export interface SummaryEntry {
   status: 'idle' | 'running' | 'done' | 'failed'
@@ -15,9 +17,9 @@ export function summaryKey(res: MediaResult): string {
   return res.item_url || res.input_url
 }
 
-/** 可用于总结的原文：视频转写稿，或图文笔记正文。 */
+/** 可用于总结的原文：字幕/转写稿、图文正文、简介或歌词。 */
 export function summarySource(res: MediaResult): string {
-  return (res.transcript || res.desc || '').trim()
+  return contentText(res)
 }
 
 export function canSummarize(res: MediaResult): boolean {
@@ -64,6 +66,11 @@ export async function startSummary(res: MediaResult): Promise<boolean> {
     entry.model = data.model || ''
     entry.status = 'done'
     res.summary = data.summary
+    try {
+      await updateHistoryPayload(res, { summary: data.summary })
+    } catch {
+      /* 浏览器本地存储失败不影响当前展示 */
+    }
     return true
   } catch (e) {
     entry.summary = previous

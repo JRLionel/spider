@@ -24,11 +24,9 @@
 
 from __future__ import annotations
 
-import json
 import time
-import urllib.error
-import urllib.request
 
+from . import bailian
 from .config import summary_settings
 
 __all__ = ["SummaryError", "summarize_ready", "summarize_text"]
@@ -73,46 +71,7 @@ def summarize_ready():
 
 # ---------------------------------------------------------------- HTTP
 
-def _explain_http(code, body):
-    detail = ""
-    try:
-        data = json.loads(body)
-        error = data.get("error")
-        if isinstance(error, dict):
-            detail = error.get("message") or error.get("code") or ""
-        if not detail:
-            detail = data.get("message") or data.get("code") or ""
-    except (ValueError, TypeError):
-        detail = (body or "").strip()[:200]
-    if code == 401:
-        return "百炼 API Key 无效或已过期，请检查 backend/.env 的 DASHSCOPE_API_KEY"
-    if code == 403:
-        return "百炼拒绝了本次请求（余额不足或未开通该模型）：%s" % (detail or "403")
-    if code == 429:
-        return "调用频率超限，请稍后再试"
-    return "总结请求失败（HTTP %s）：%s" % (code, detail or "未知错误")
-
-
-def _post_json(url, payload, api_key, timeout=120):
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers={
-        "Authorization": "Bearer %s" % api_key,
-        "Content-Type": "application/json",
-    })
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8", "replace"))
-    except urllib.error.HTTPError as e:
-        raise SummaryError(_explain_http(e.code, e.read().decode("utf-8", "replace")))
-    except urllib.error.URLError as e:
-        raise SummaryError("无法连接百炼服务：%s" % (e.reason,))
-    except (TimeoutError, OSError) as e:
-        raise SummaryError("请求百炼服务超时或网络异常：%s" % (e,))
-
-
-def _retryable(message):
-    return any(k in message for k in ("超时", "网络异常", "无法连接",
-                                      "HTTP 5", "频率超限", "HTTP 429"))
+# HTTP 错误翻译与 POST 公共实现见 bagaoji/bailian.py。
 
 
 # ---------------------------------------------------------------- 提示词
@@ -169,11 +128,14 @@ def summarize_text(text, title=None, retries=1):
     resp, last = None, None
     for attempt in range(max(1, retries + 1)):
         try:
-            resp = _post_json(cfg["endpoint"], payload, cfg["api_key"])
+            resp = bailian.post_json(
+                cfg["endpoint"], payload, cfg["api_key"], SummaryError,
+                service="总结", timeout=120,
+            )
             break
         except SummaryError as e:
             last = e
-            if attempt >= retries or not _retryable(e.message):
+            if attempt >= retries or not bailian.retryable(e.message):
                 raise
             time.sleep(1.5)
     if resp is None:

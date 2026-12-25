@@ -44,7 +44,9 @@ onMounted(() => void refresh())
       <div>
         <span class="eyebrow">任务 · 进度 · 落盘</span>
         <h1 class="page-title">下载任务</h1>
-        <p class="page-sub">任务在本地服务里执行；关掉页面不会中断，重新打开还能看到进度。</p>
+        <p class="page-sub">
+          文件由当前浏览器直接写入你选择的电脑文件夹；下载期间请保持页面打开，页面关闭会中断进行中的本机下载。
+        </p>
       </div>
       <div class="page-head-actions">
         <button type="button" class="btn" :disabled="refreshing" @click="refresh">
@@ -146,10 +148,10 @@ onMounted(() => void refresh())
   gap: 10px;
   margin-bottom: 16px;
   padding: 10px 14px;
-  border: 1px solid rgba(184, 64, 42, 0.28);
+  border: 1px solid rgba(255, 59, 48, 0.2);
   border-radius: var(--radius-m);
-  background: var(--seal-soft);
-  color: var(--seal-deep);
+  background: var(--danger-soft);
+  color: var(--danger-deep);
   font-size: 13px;
 }
 
